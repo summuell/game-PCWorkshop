@@ -1,31 +1,46 @@
 package com.gamedraft.preview
 
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.key
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
-internal enum class TabletPage { Shop, Warehouse, Maintenance }
+internal enum class TabletPage { Orders, Shop, Upgrade, Warehouse }
 
 @Composable
 internal fun WorkshopTablet(
@@ -36,90 +51,741 @@ internal fun WorkshopTablet(
 ) {
     var session by sessionState
     var category by rememberSaveable { mutableStateOf(ShopCategory.Cases) }
+    var warehouseViewInventory by rememberSaveable { mutableStateOf(true) }
+    var orderFeedback by remember { mutableStateOf<OrderEvaluation?>(null) }
+    var selectedTargetBench by remember { mutableStateOf<Int?>(null) }
+    var pendingAbandonOrderId by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(page) {
+        if (page == TabletPage.Orders && session.availableOrders.size != 3) {
+            session = session.ensureOrderBoard()
+        }
+    }
     val artwork = loadWorkbenchArtwork()
-    Column(
-        Modifier.fillMaxSize().padding(12.dp).background(Panel).border(2.dp, Border).padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    Box(
+        Modifier.fillMaxSize().padding(8.dp).clip(PillShape).background(Color(0xFF0A0F15))
+            .border(2.dp, BorderHighlight.copy(alpha = 0.7f), PillShape).padding(5.dp),
     ) {
         Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            Modifier.fillMaxSize().clip(CardShape)
+                .background(Brush.verticalGradient(listOf(Panel, Color(0xFF101822))))
+                .border(1.dp, Border, CardShape)
+                .padding(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            GameText("平板电脑", fontSize = 22, modifier = Modifier.semantics { heading() })
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                GameText("余额 ${yuan(session.balance)}", color = Amber)
-                GameButton("返回", onClose)
-            }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            GameButton("商城", { onPageChanged(TabletPage.Shop) }, Modifier.weight(1f), primary = page == TabletPage.Shop)
-            GameButton("仓库", { onPageChanged(TabletPage.Warehouse) },
-                Modifier.weight(1f), primary = page == TabletPage.Warehouse)
-            GameButton("维修台", { onPageChanged(TabletPage.Maintenance) },
-                Modifier.weight(1f), primary = page == TabletPage.Maintenance)
-        }
-        when (page) {
-            TabletPage.Warehouse -> {
-                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StorageList("物品栏", session.inventory, "存入", { session = session.deposit(it) }, Modifier.weight(1f))
-                    StorageList("仓库", session.warehouse, "取出", { session = session.withdraw(it) }, Modifier.weight(1f))
+            // Left sidebar: title, balance, Shop/Warehouse tabs, 2-column category grid, Return button
+            Column(
+                Modifier.width(206.dp).fillMaxHeight()
+                    .clip(CardShape).background(SlotBackground)
+                    .border(1.dp, Border, CardShape)
+                    .padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(AccentCyan))
+                        GameText("平板电脑", fontSize = 16, modifier = Modifier.semantics { heading() })
+                    }
+                    TabletStatusIcons()
                 }
-                return
+                Box(
+                    Modifier.fillMaxWidth().clip(SmallShape).background(Panel)
+                        .border(1.dp, (if (session.balance < 0) DangerRed else Amber).copy(alpha = 0.55f), SmallShape)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    GameText("余额 ${yuan(session.balance)}", fontSize = 13, color = if (session.balance < 0) DangerRed else Amber)
+                }
+                Row(
+                    Modifier.fillMaxWidth().clip(SmallShape).background(Panel)
+                        .border(1.dp, Border, SmallShape).padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    TabletTabChip("接单", page == TabletPage.Orders, { onPageChanged(TabletPage.Orders) }, Modifier.weight(1f))
+                    TabletTabChip("商城", page == TabletPage.Shop, { onPageChanged(TabletPage.Shop) }, Modifier.weight(1f))
+                    TabletTabChip("升级", page == TabletPage.Upgrade, { onPageChanged(TabletPage.Upgrade) }, Modifier.weight(1f))
+                    TabletTabChip("仓库", page == TabletPage.Warehouse, { onPageChanged(TabletPage.Warehouse) }, Modifier.weight(1f))
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Border.copy(alpha = 0.55f)))
+                when (page) {
+                    TabletPage.Orders -> {
+                        val idleCount = session.idleBenches().size
+                        Column(
+                            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            UpgradeStatusRow("进行中", "${session.activeOrders.size} 单", if (session.activeOrders.isNotEmpty()) Amber else MutedText)
+                            UpgradeStatusRow("空闲工位", "$idleCount/${session.workbenchLevel}", if (idleCount > 0) AccentGreen else DangerRed)
+                            UpgradeStatusRow("已完成", "${session.completedOrders} 单", AccentGreen)
+                            UpgradeStatusRow("工作室", "Lv.${session.studioLevel}", AccentCyan)
+                            GameButton(
+                                "刷新委托",
+                                {
+                                    orderFeedback = null
+                                    session = session.refreshOrderBoard()
+                                },
+                                Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                    TabletPage.Shop -> {
+                        Column(
+                            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            for (pair in ShopCategory.entries.chunked(2)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    for (section in pair) {
+                                        TabletTabChip(
+                                            label = section.label,
+                                            selected = section == category,
+                                            onClick = { category = section },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                    TabletPage.Upgrade -> {
+                        Column(
+                            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            UpgradeStatusRow("工作室", "Lv.${session.studioLevel}", Amber)
+                            UpgradeStatusRow("工作台", "${session.workbenchLevel} 工位", Amber)
+                            UpgradeStatusRow("螺丝刀", "Lv.${session.screwdriver.level}", Amber)
+                            UpgradeStatusRow("功率检测", if (session.hasPowerMeter) "Lv.${session.powerMeterLevel}" else "未购", AccentCyan)
+                            UpgradeStatusRow("散热检测", if (session.hasThermalMeter) "Lv.${session.thermalMeterLevel}" else "未购", AccentCyan)
+                            UpgradeStatusRow("修复", if (session.hasRepairBench) "Lv.${session.repairLevel}" else "未购", AccentGreen)
+                            UpgradeStatusRow("合并", if (session.hasRepairBench) "Lv.${session.mergeLevel}" else "未购", AccentGreen)
+                        }
+                    }
+                    TabletPage.Warehouse -> {
+                        Column(
+                            Modifier.weight(1f).fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            WarehouseViewSelectorRow(
+                                label = "物品栏",
+                                count = "${session.inventory.size} 件",
+                                selected = warehouseViewInventory,
+                                accent = AccentCyan,
+                                onClick = { warehouseViewInventory = true },
+                            )
+                            WarehouseViewSelectorRow(
+                                label = "仓库",
+                                count = "${session.warehouse.size} 件",
+                                selected = !warehouseViewInventory,
+                                accent = Amber,
+                                onClick = { warehouseViewInventory = false },
+                            )
+                        }
+                    }
+                }
+                GameButton("返回", onClose, Modifier.fillMaxWidth())
             }
-            TabletPage.Maintenance -> {
-                PartMaintenancePage(sessionState, artwork, Modifier.weight(1f).fillMaxWidth())
-                return
+
+            // Right full-height content area
+            when (page) {
+                TabletPage.Orders -> {
+                    val orders = session.availableOrders
+                    val activeList = session.activeOrders
+                    val idleBenches = session.idleBenches()
+                    val chosenBench = selectedTargetBench?.takeIf { idx -> idleBenches.any { it.index == idx } }
+                        ?: idleBenches.firstOrNull()?.index
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight().clip(CardShape).background(SlotBackground)
+                            .border(1.dp, Border, CardShape).padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            GameText("网络接单", fontSize = 14, color = TextColor)
+                            Box(Modifier.clip(SmallShape).background(PanelElevated).padding(horizontal = 7.dp, vertical = 2.dp)) {
+                                GameText("${orders.size} 单可选", fontSize = 11, color = AccentCyan)
+                            }
+                        }
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(Border.copy(alpha = 0.55f)))
+                        Column(
+                            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            orderFeedback?.let { eval ->
+                                val tone = if (eval.passed) AccentGreen else DangerRed
+                                Box(
+                                    Modifier.fillMaxWidth().clip(SmallShape)
+                                        .background(tone.copy(alpha = 0.14f))
+                                        .border(1.dp, tone.copy(alpha = 0.65f), SmallShape)
+                                        .padding(8.dp),
+                                ) {
+                                    GameText(eval.feedback, fontSize = 12, color = tone)
+                                }
+                            }
+                            for (active in activeList) {
+                                ActiveOrderCard(
+                                    order = active,
+                                    onSubmit = {
+                                        val (next, eval) = session.submitOrder(active.id)
+                                        session = next
+                                        orderFeedback = eval
+                                    },
+                                    onAbandon = {
+                                        pendingAbandonOrderId = active.id
+                                    },
+                                )
+                            }
+                            if (idleBenches.size > 1) {
+                                Row(
+                                    Modifier.fillMaxWidth().clip(SmallShape).background(Panel)
+                                        .border(1.dp, Border, SmallShape).padding(horizontal = 8.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    GameText("接单放入：", fontSize = 11, color = MutedText)
+                                    for (bench in idleBenches) {
+                                        val isPicked = bench.index == chosenBench
+                                        TabletTabChip(
+                                            label = "工作台${bench.index + 1}",
+                                            selected = isPicked,
+                                            onClick = { selectedTargetBench = bench.index },
+                                        )
+                                    }
+                                }
+                            }
+                            for (order in orders) {
+                                OrderBoardCard(
+                                    order = order,
+                                    canAccept = chosenBench != null,
+                                    isCurrent = activeList.any { it.id == order.id },
+                                    onAccept = {
+                                        val benchIdx = chosenBench ?: return@OrderBoardCard
+                                        orderFeedback = null
+                                        session = session.acceptOrder(order.id, benchIdx)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+                TabletPage.Warehouse -> {
+                    if (warehouseViewInventory) {
+                        StorageList(
+                            title = "物品栏",
+                            items = session.inventory,
+                            action = "存入仓库",
+                            transfer = { session = session.deposit(it) },
+                            artwork = artwork,
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                        )
+                    } else {
+                        StorageList(
+                            title = "仓库",
+                            items = session.warehouse,
+                            action = "取出到物品栏",
+                            transfer = { session = session.withdraw(it) },
+                            artwork = artwork,
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                        )
+                    }
+                }
+                TabletPage.Upgrade -> {
+                    val upgrades = session.visibleUpgrades()
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight().clip(CardShape).background(SlotBackground)
+                            .border(1.dp, Border, CardShape).padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            GameText("升级", fontSize = 14, color = TextColor)
+                            Box(Modifier.clip(SmallShape).background(PanelElevated).padding(horizontal = 7.dp, vertical = 2.dp)) {
+                                GameText("${upgrades.size} 件", fontSize = 11, color = AccentCyan)
+                            }
+                        }
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(Border.copy(alpha = 0.55f)))
+                        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for (shopTool in upgrades) {
+                                ShopToolRow(shopTool, session, artwork) { session = session.buyTool(shopTool) }
+                            }
+                        }
+                    }
+                }
+                TabletPage.Shop -> {
+                    val products = Product.entries.filter { it.category == category }
+                    val itemCount = if (category == ShopCategory.Tools) ShopTool.baseTools.size else products.size
+                    val scroll = key(category) { rememberScrollState() }
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight().clip(CardShape).background(SlotBackground)
+                            .border(1.dp, Border, CardShape).padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            GameText(category.label, fontSize = 14, color = TextColor)
+                            Box(Modifier.clip(SmallShape).background(PanelElevated).padding(horizontal = 7.dp, vertical = 2.dp)) {
+                                GameText("$itemCount 件", fontSize = 11, color = AccentCyan)
+                            }
+                        }
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(Border.copy(alpha = 0.55f)))
+                        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (category == ShopCategory.Tools) {
+                                for (shopTool in ShopTool.baseTools) {
+                                    ShopToolRow(shopTool, session, artwork) { session = session.buyTool(shopTool) }
+                                }
+                            }
+                            for (product in products) {
+                                val affordable = session.balance >= product.price
+                                Row(
+                                    Modifier.fillMaxWidth().clip(CardShape)
+                                        .background(Brush.horizontalGradient(listOf(PanelElevated, Panel)))
+                                        .border(1.dp, Border, CardShape)
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Box(
+                                        Modifier.size(84.dp, 52.dp).clip(SmallShape).background(SlotBackground)
+                                            .border(1.dp, Border.copy(alpha = 0.8f), SmallShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        product.board?.let { BoardThumbnail(it, Modifier.size(76.dp, 46.dp), artwork) }
+                                        if (product.caseStyle != null) CaseShopThumbnail(product, Modifier.size(76.dp, 46.dp), artwork)
+                                        if (product.hasComponentArtwork || artwork.spriteFor(product) != null) {
+                                            PartThumbnail(artwork, product.slot, product, Modifier.size(76.dp, 44.dp))
+                                        }
+                                    }
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        GameText(product.shopName, fontSize = 14)
+                                        GameText(product.detail, fontSize = 11, color = MutedText)
+                                    }
+                                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        GameText(yuan(product.price), fontSize = 14, color = Amber)
+                                        GameButton(
+                                            if (affordable) "购买" else "余额不足",
+                                            { session = session.buy(product) },
+                                            primary = affordable,
+                                            enabled = affordable,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            TabletPage.Shop -> Unit
         }
-        val scroll = key(category) { rememberScrollState() }
+        pendingAbandonOrderId?.let { targetId ->
+            val penalty = session.calculateAbandonPenalty(targetId)
+            AbandonOrderConfirmDialog(
+                penalty = penalty,
+                onDismiss = { pendingAbandonOrderId = null },
+                onConfirm = {
+                    pendingAbandonOrderId = null
+                    session = session.abandonOrder(targetId)
+                    orderFeedback = OrderEvaluation(false, "已放弃委托，已清空对应工位并扣除相关费用。")
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun AbandonOrderConfirmDialog(
+    penalty: AbandonPenalty,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    Box(
+        Modifier.fillMaxSize().background(Color(0xB8060A0F))
+            .clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
         Column(
-            Modifier.weight(1f).fillMaxWidth().background(SlotBackground)
-                .border(1.dp, Border).verticalScroll(scroll).padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier
+                .width(300.dp)
+                .clip(CardShape)
+                .background(Brush.verticalGradient(listOf(PanelElevated, Panel)))
+                .border(1.5.dp, DangerRed.copy(alpha = 0.8f), CardShape)
+                .clickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                )
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                for (section in ShopCategory.entries) {
-                    GameButton(section.label, { category = section }, primary = section == category)
+            GameText("确认放弃委托", fontSize = 15, color = DangerRed)
+            Column(
+                Modifier.fillMaxWidth().clip(SmallShape).background(SlotBackground)
+                    .border(1.dp, Border, SmallShape).padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                for (line in penalty.confirmationLines) {
+                    GameText(line, fontSize = 13, color = Amber)
                 }
             }
-            if (category == ShopCategory.Tools) GameText("暂无维修或检测工具", color = MutedText)
-            for (product in Product.entries.filter { it.category == category }) {
-                val affordable = session.balance >= product.price
-                Row(Modifier.fillMaxWidth().background(Panel).padding(8.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    product.board?.let { BoardThumbnail(it, Modifier.size(92.dp, 58.dp)) }
-                    if (product.caseStyle != null) CaseShopThumbnail(product, Modifier.size(92.dp, 58.dp))
-                    if (product.hasComponentArtwork) {
-                        PartThumbnail(artwork, product.slot, product, Modifier.size(92.dp, 50.dp))
-                    }
-                    Column(Modifier.weight(1f)) {
-                        GameText(product.shopName)
-                        GameText(product.detail, fontSize = 13, color = MutedText)
-                    }
-                    GameText(yuan(product.price), fontSize = 14, color = Amber)
-                    GameButton(if (affordable) "购买" else "余额不足", { session = session.buy(product) }, enabled = affordable)
-                }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GameButton("取消", onDismiss, Modifier.weight(1f))
+                GameButton("确认放弃", onConfirm, Modifier.weight(1f), primary = true)
             }
         }
     }
 }
 
 @Composable
-private fun StorageList(title: String, items: List<InventoryItem>, action: String, transfer: (Int) -> Unit, modifier: Modifier) {
-    Column(modifier.background(SlotBackground).border(1.dp, Border).padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        GameText("$title · ${items.size}", fontSize = 15)
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (item in items) key(item.id) {
-                Row(Modifier.fillMaxWidth().background(Panel).padding(6.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        GameText(if (item.type == ComputerPart.SidePanel) item.label else item.part.product?.shopName ?: item.label, fontSize = 14)
-                        val build = item.storedComputer
-                        GameText(if (build == null) "耐久 ${item.part.durability}" else "已收纳 · ${build.parts.size - 1} 件",
-                            fontSize = 12, color = MutedText)
+private fun UpgradeStatusRow(label: String, value: String, valueColor: Color) {
+    Row(
+        Modifier.fillMaxWidth().clip(SmallShape).background(Panel)
+            .border(1.dp, Border, SmallShape).padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GameText(label, fontSize = 11, color = MutedText)
+        GameText(value, fontSize = 11, color = valueColor)
+    }
+}
+
+@Composable
+private fun ActiveOrderCard(
+    order: WorkshopOrder,
+    onSubmit: () -> Unit,
+    onAbandon: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().clip(CardShape)
+            .background(Brush.horizontalGradient(listOf(Color(0xFF282216), Color(0xFF1A1710))))
+            .border(1.5.dp, Amber.copy(alpha = 0.75f), CardShape)
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.clip(SmallShape).background(Amber).padding(horizontal = 6.dp, vertical = 2.dp)) {
+                    val benchTag = order.assignedBenchIndex?.let { "工作台${it + 1}" } ?: "进行中"
+                    GameText(benchTag, fontSize = 10, color = DarkInk)
+                }
+                GameText("${order.difficulty.label} · ${order.title}", fontSize = 13, color = Amber)
+            }
+            GameText("报酬 ${yuan(order.reward)}", fontSize = 13, color = AccentGreen)
+        }
+        GameText("客户 ${order.customerName}（${order.kind.label}）：", fontSize = 11, color = AccentCyan)
+        GameText(order.description, fontSize = 12, color = TextColor)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GameButton("提交验收", onSubmit, Modifier.weight(1f), primary = true)
+            GameButton("放弃委托", onAbandon)
+        }
+    }
+}
+
+@Composable
+private fun OrderBoardCard(
+    order: WorkshopOrder,
+    canAccept: Boolean,
+    isCurrent: Boolean,
+    onAccept: () -> Unit,
+) {
+    val diffColor = when (order.difficulty) {
+        OrderDifficulty.Easy -> AccentGreen
+        OrderDifficulty.Medium -> AccentCyan
+        OrderDifficulty.Hard -> Amber
+    }
+    Column(
+        Modifier.fillMaxWidth().clip(CardShape)
+            .background(Brush.horizontalGradient(listOf(PanelElevated, Panel)))
+            .border(1.dp, if (isCurrent) Amber else Border, CardShape)
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.clip(SmallShape)
+                        .background(diffColor.copy(alpha = 0.18f))
+                        .border(1.dp, diffColor.copy(alpha = 0.6f), SmallShape)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    GameText(order.difficulty.label, fontSize = 10, color = diffColor)
+                }
+                Box(Modifier.clip(SmallShape).background(SlotBackground).padding(horizontal = 6.dp, vertical = 2.dp)) {
+                    GameText(order.kind.label, fontSize = 10, color = MutedText)
+                }
+                GameText(order.title, fontSize = 13, color = TextColor)
+            }
+            GameText(yuan(order.reward), fontSize = 14, color = Amber)
+        }
+        GameText("客户 ${order.customerName}：${order.description}", fontSize = 12, color = MutedText)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            GameButton(
+                label = when {
+                    isCurrent -> "已接单"
+                    canAccept -> "接单"
+                    else -> "无空闲工位"
+                },
+                onClick = onAccept,
+                primary = canAccept,
+                enabled = canAccept,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShopToolRow(
+    shopTool: ShopTool,
+    session: RepairSession,
+    artwork: WorkbenchArtwork,
+    onBuy: () -> Unit,
+) {
+    val alreadyOwnedOrMaxed = when {
+        shopTool.unlocksRepairBench -> session.hasRepairBench
+        shopTool.studioTier != null -> session.studioLevel >= shopTool.studioTier.level
+        shopTool.workbenchTier != null -> session.workbenchLevel >= shopTool.workbenchTier.level
+        shopTool.driverTier != null -> session.screwdriver.level >= shopTool.driverTier.level
+        shopTool.powerMeterTier != null -> session.powerMeterLevel >= shopTool.powerMeterTier.level
+        shopTool.thermalMeterTier != null -> session.thermalMeterLevel >= shopTool.thermalMeterTier.level
+        shopTool.repairTier != null -> session.repairLevel >= shopTool.repairTier.level
+        shopTool.mergeTier != null -> session.mergeLevel >= shopTool.mergeTier.level
+        else -> false
+    }
+    val lockedByBench = (shopTool.repairTier != null || shopTool.mergeTier != null) && !session.hasRepairBench
+    val lockedByStudio = !alreadyOwnedOrMaxed && !lockedByBench &&
+        shopTool.isUpgrade && shopTool.studioTier == null && session.studioLevel < shopTool.requiredStudioLevel
+    val dimmed = lockedByBench || lockedByStudio
+    val canBuy = session.canBuyTool(shopTool)
+    val buttonLabel = when {
+        lockedByBench -> "需修复台"
+        lockedByStudio -> "需工作室 L${shopTool.requiredStudioLevel}"
+        shopTool == ShopTool.ThermalPaste && session.pasteUsesRemaining > 0 -> "余 ${session.pasteUsesRemaining} 次"
+        alreadyOwnedOrMaxed -> if (shopTool.isUpgrade) "已满级" else "已购"
+        session.balance < shopTool.price -> "余额不足"
+        shopTool.isUpgrade -> "升级"
+        else -> "购买"
+    }
+    val rowBg = if (dimmed) {
+        Brush.horizontalGradient(listOf(Color(0xFF181E26), Color(0xFF12171D)))
+    } else {
+        Brush.horizontalGradient(listOf(PanelElevated, Panel))
+    }
+    Row(
+        Modifier.fillMaxWidth().clip(CardShape)
+            .background(rowBg)
+            .border(1.dp, if (dimmed) Border.copy(alpha = 0.5f) else Border, CardShape)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            Modifier.size(84.dp, 52.dp).clip(SmallShape).background(SlotBackground)
+                .border(1.dp, Border.copy(alpha = 0.8f), SmallShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            when {
+                shopTool.studioTier != null -> StudioUpgradeThumbnail(Modifier.size(44.dp))
+                shopTool.workbenchTier != null -> WorkbenchUpgradeThumbnail(Modifier.size(44.dp))
+                shopTool.driverTier != null -> ScrewdriverTierThumbnail(shopTool.driverTier, artwork, Modifier.size(44.dp))
+                shopTool == ShopTool.ThermalPaste -> PasteThumbnail(Modifier.size(42.dp))
+                shopTool.unlocksRepairBench -> RepairBenchThumbnail(Modifier.size(42.dp))
+                shopTool.repairTier != null -> RepairUpgradeThumbnail(Modifier.size(42.dp))
+                shopTool.mergeTier != null -> MergeUpgradeThumbnail(Modifier.size(42.dp))
+                shopTool.powerMeterTier != null -> PowerMeterThumbnail(Modifier.size(42.dp))
+                else -> ThermalMeterThumbnail(Modifier.size(42.dp))
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            GameText(shopTool.shopName, fontSize = 14, color = if (dimmed) MutedText else TextColor)
+            GameText(
+                when {
+                    lockedByBench -> "需先在商城购买修复台解锁"
+                    lockedByStudio -> "需先升级工作室至 Lv.${shopTool.requiredStudioLevel}"
+                    else -> shopTool.detail
+                },
+                fontSize = 11,
+                color = MutedText,
+            )
+        }
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            GameText(yuan(shopTool.price), fontSize = 14, color = if (dimmed) MutedText else Amber)
+            GameButton(buttonLabel, onBuy, primary = canBuy, enabled = canBuy)
+        }
+    }
+}
+
+@Composable
+private fun TabletTabChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val background = if (selected) {
+        Brush.verticalGradient(listOf(Color(0xFFFFD08A), Amber))
+    } else {
+        Brush.verticalGradient(listOf(PanelElevated, Panel))
+    }
+    val borderColor = if (selected) Color(0xFFFFD9A0) else Border
+    Box(
+        modifier
+            .clip(SmallShape)
+            .background(background)
+            .border(1.dp, borderColor, SmallShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 3.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        GameText(
+            label,
+            fontSize = 11,
+            color = if (selected) DarkInk else TextColor,
+        )
+    }
+}
+
+@Composable
+private fun TabletStatusIcons() {
+    Canvas(Modifier.width(34.dp).height(14.dp)) {
+        // Subtle pixel signal bars + battery icon
+        for (i in 0..2) {
+            val h = 4.dp.toPx() + i * 3.dp.toPx()
+            drawRect(AccentCyan, Offset(i * 4.dp.toPx(), size.height - h), Size(2.5.dp.toPx(), h))
+        }
+        val bx = 16.dp.toPx()
+        drawRect(BorderHighlight, Offset(bx, 2.dp.toPx()), Size(15.dp.toPx(), 10.dp.toPx()))
+        drawRect(SlotBackground, Offset(bx + 1.5.dp.toPx(), 3.5.dp.toPx()), Size(12.dp.toPx(), 7.dp.toPx()))
+        drawRect(AccentGreen, Offset(bx + 2.5.dp.toPx(), 4.5.dp.toPx()), Size(9.dp.toPx(), 5.dp.toPx()))
+        drawRect(BorderHighlight, Offset(bx + 15.dp.toPx(), 5.dp.toPx()), Size(2.dp.toPx(), 4.dp.toPx()))
+    }
+}
+
+@Composable
+private fun WarehouseViewSelectorRow(
+    label: String,
+    count: String,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    val background = if (selected) {
+        Brush.verticalGradient(listOf(Color(0xFFFFD08A), Amber))
+    } else {
+        Brush.verticalGradient(listOf(PanelElevated, Panel))
+    }
+    Row(
+        Modifier.fillMaxWidth().clip(SmallShape).background(background)
+            .border(1.dp, if (selected) Color(0xFFFFD9A0) else Border, SmallShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GameText(label, fontSize = 13, color = if (selected) DarkInk else TextColor)
+        GameText(count, fontSize = 12, color = if (selected) DarkInk else accent)
+    }
+}
+
+@Composable
+private fun StorageList(
+    title: String,
+    items: List<InventoryItem>,
+    action: String,
+    transfer: (Int) -> Unit,
+    artwork: WorkbenchArtwork,
+    modifier: Modifier,
+) {
+    Column(
+        modifier.clip(CardShape).background(SlotBackground).border(1.dp, Border, CardShape).padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            GameText(title, fontSize = 14, color = TextColor)
+            Box(Modifier.clip(SmallShape).background(PanelElevated).padding(horizontal = 7.dp, vertical = 2.dp)) {
+                GameText("${items.size} 件", fontSize = 11, color = AccentCyan)
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Border.copy(alpha = 0.55f)))
+        val sortedItems = items.sortedWith(
+            compareBy<InventoryItem>({ it.type.inventoryOrder }, { it.part.product?.price ?: 0 }, { it.id }),
+        )
+        if (sortedItems.isEmpty()) {
+            Box(
+                Modifier.fillMaxWidth().clip(SmallShape).background(Panel)
+                    .border(1.dp, Border, SmallShape).padding(14.dp),
+            ) {
+                GameText(if (title == "物品栏") "物品栏暂无部件。" else "仓库暂无存放部件。", fontSize = 12, color = MutedText)
+            }
+        }
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (item in sortedItems) key(item.id) {
+                val build = item.storedComputer
+                Row(
+                    Modifier.fillMaxWidth().clip(CardShape)
+                        .background(Brush.horizontalGradient(listOf(PanelElevated, Panel)))
+                        .border(1.dp, Border, CardShape)
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        Modifier.size(72.dp, 44.dp).clip(SmallShape).background(SlotBackground)
+                            .border(1.dp, Border.copy(alpha = 0.8f), SmallShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        PartThumbnail(artwork, item.type, item.part.product, Modifier.size(64.dp, 38.dp))
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        GameText(
+                            if (build != null) item.label
+                            else if (item.type == ComputerPart.SidePanel) item.label
+                            else item.part.product?.shopName ?: item.label,
+                            fontSize = 14,
+                        )
+                        if (build != null) {
+                            GameText("已收纳 · ${build.parts.size - 1} 件", fontSize = 11, color = Amber)
+                        } else if (item.type.hasDurability) {
+                            val durColor = if (item.part.working) AccentGreen else DangerRed
+                            Row(
+                                Modifier.fillMaxWidth(0.75f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                GameText("耐久 ${item.part.durability}", fontSize = 11, color = durColor)
+                                Box(Modifier.weight(1f).height(5.dp).clip(SmallShape).background(SlotBackground)) {
+                                    Box(
+                                        Modifier.fillMaxWidth((item.part.durability / 100f).coerceIn(0f, 1f))
+                                            .fillMaxHeight().background(durColor),
+                                    )
+                                }
+                            }
+                        } else {
+                            GameText(item.type.label, fontSize = 11, color = MutedText)
+                        }
                     }
                     GameButton(action, { transfer(item.id) })
                 }

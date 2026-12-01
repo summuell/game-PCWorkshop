@@ -13,11 +13,11 @@ internal enum class ComputerPart(val label: String, val screws: List<MountingScr
     Processor("处理器"),
     PowerSupply(
         "电源",
-        listOf(MountingScrew(191, 1039), MountingScrew(390, 1039), MountingScrew(191, 1227), MountingScrew(392, 1225)),
+        listOf(MountingScrew(182, 1084), MountingScrew(416, 1084), MountingScrew(182, 1212), MountingScrew(416, 1212)),
     ),
     HardDrive(
         "硬盘",
-        listOf(MountingScrew(579, 1056), MountingScrew(768, 1056), MountingScrew(577, 1199), MountingScrew(768, 1207)),
+        listOf(MountingScrew(540, 1090), MountingScrew(746, 1090), MountingScrew(540, 1206), MountingScrew(746, 1206)),
     ),
     SolidStateDrive("固态硬盘", listOf(MountingScrew(493, 898, 10))),
     SolidStateDrive2("固态硬盘", listOf(MountingScrew(493, 898, 10))),
@@ -44,6 +44,30 @@ internal enum class ComputerPart(val label: String, val screws: List<MountingScr
         listOf(MountingScrew(183, 320, 14), MountingScrew(790, 320, 14),
             MountingScrew(183, 1204, 14), MountingScrew(790, 1204, 14)),
     );
+
+    val hasDurability: Boolean
+        get() = when (this) {
+            Chassis, SidePanel, MotherboardCable, in graphicsLeads, DriveCable -> false
+            else -> true
+        }
+
+    val inventoryOrder: Int
+        get() = when (this) {
+            Chassis -> 0
+            Motherboard -> 1
+            Processor -> 2
+            Cooler -> 3
+            in memorySlots -> 4
+            in diskSlots -> 5
+            PowerSupply -> 6
+            HardDrive -> 7
+            in graphicsSlots -> 8
+            MotherboardCable -> 9
+            in graphicsLeads -> 10
+            DriveCable -> 11
+            SidePanel -> 12
+            else -> 99
+        }
 
     val compatibleSlots: List<ComputerPart>
         get() = when (this) {
@@ -101,6 +125,16 @@ internal data class ComputerAssembly(
         return part != ComputerPart.Processor || !isInstalled(ComputerPart.Cooler)
     }
 
+    fun blockersFor(part: ComputerPart): List<ComputerPart> {
+        if (part != ComputerPart.SidePanel && isInstalled(ComputerPart.SidePanel)) {
+            return listOf(ComputerPart.SidePanel)
+        }
+        if (isInstalled(part)) {
+            return ComputerPart.entries.filter { isInstalled(it) && part in it.mounts }
+        }
+        return emptyList()
+    }
+
     fun blockerFor(part: ComputerPart): AssemblyBlocker? {
         if (part != ComputerPart.SidePanel && isInstalled(ComputerPart.SidePanel)) {
             return AssemblyBlocker(ComputerPart.SidePanel, removeFirst = true)
@@ -120,8 +154,7 @@ internal data class ComputerAssembly(
 
     fun screwAction(part: ComputerPart, index: Int): ScrewAction? {
         if (!isVisible(part) || index !in part.screws.indices) return null
-        if (!hasScrew(part, index)) return ScrewAction.Tighten
-        return ScrewAction.Loosen.takeIf { blockerFor(part) == null }
+        return if (hasScrew(part, index)) ScrewAction.Loosen else ScrewAction.Tighten
     }
 
     fun turnScrew(part: ComputerPart, index: Int, action: ScrewAction): ComputerAssembly {
@@ -133,6 +166,16 @@ internal data class ComputerAssembly(
         }
         val updatedScrews = if (updated.isEmpty()) loosenedScrews - part else loosenedScrews + (part to updated)
         return copy(loosenedScrews = updatedScrews)
+    }
+
+    fun turnAllScrews(part: ComputerPart, action: ScrewAction): ComputerAssembly {
+        var current = this
+        for (index in part.screws.indices) {
+            if (current.screwAction(part, index) == action) {
+                current = current.turnScrew(part, index, action)
+            }
+        }
+        return current
     }
 
     fun canRemove(part: ComputerPart): Boolean =

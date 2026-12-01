@@ -7,33 +7,53 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 
-// All four consumers (PCB silkscreen, component sprites, drop guides and fasteners)
+// All four consumers (PCB artwork, component sprites, drop guides and fasteners)
 // use these same physical socket positions.
 internal class BoardGeometry(val layout: BoardLayout) {
-    val pcb = Rect(155f, 365f, if (layout.dimms == 4) 666f else 640f,
-        if (layout.form == "ATX") 988f else 949f)
-    val sockets = buildMap {
-        for ((i, slot) in ComputerPart.memorySlots.take(layout.dimms).withIndex()) {
-            val x = 502f + i * 35f
-            put(slot, Rect(x, 395f, x + 29, 655f))
+    // Enlarged proportional ATX PCB (572x722, exact 807:1019 aspect ratio) filling the spacious main bay.
+    val pcb = Rect(156f, 304f, 728f, 1026f)
+
+    val sockets: Map<ComputerPart, Rect> = buildMap {
+        put(ComputerPart.Processor, Rect(428f, 474f, 508f, 578f))
+        put(ComputerPart.Cooler, Rect(368f, 420f, 572f, 630f))
+        val ramXs = listOf(585f, 606f, 628f, 650f)
+        for ((i, slot) in ComputerPart.memorySlots.withIndex()) {
+            put(slot, Rect(ramXs[i], 362f, ramXs[i] + 19f, 701f))
         }
-        layout.m2Rows.forEachIndexed { i, y ->
-            put(ComputerPart.diskSlots[i], Rect(255f, y - 17f, 495f, y + 17f))
-        }
-        layout.graphicsRows.forEachIndexed { i, y ->
-            put(ComputerPart.graphicsSlots[i], Rect(132f, y - 23f, 661f, y + 23f))
-            put(ComputerPart.graphicsLeads[i], Rect(651f, y - 14f, 700f + 15 * i, y + 14f))
+        put(ComputerPart.SolidStateDrive, Rect(259f, 672f, 531f, 719f))
+        put(ComputerPart.SolidStateDrive2, Rect(259f, 813f, 531f, 863f))
+        put(ComputerPart.SolidStateDrive3, Rect(379f, 910f, 685f, 957f))
+        put(ComputerPart.MotherboardCable, Rect(692f, 470f, 778f, 612f))
+        val gpuTops = listOf(712f, 854f, 948f)
+        gpuTops.forEachIndexed { i, top ->
+            put(ComputerPart.graphicsSlots[i], Rect(142f, top, 720f, top + 62f))
+            // Generous hit area covering both the GPU power plug and the entire white sleeved cable to the grommet.
+            put(ComputerPart.graphicsLeads[i], Rect(584f, top - 16f, 778f, top + 48f))
         }
     }
 
     fun screws(slot: ComputerPart): List<MountingScrew> {
+        when (slot) {
+            ComputerPart.Motherboard -> return listOf(
+                MountingScrew(708, 333), MountingScrew(205, 703),
+                MountingScrew(205, 986), MountingScrew(548, 986),
+            )
+            ComputerPart.Cooler -> return listOf(
+                MountingScrew(387, 439, 11), MountingScrew(553, 439, 11),
+                MountingScrew(387, 611, 11), MountingScrew(553, 611, 11),
+            )
+            else -> Unit
+        }
         val area = sockets[slot] ?: return slot.screws
         return when (slot) {
-            in ComputerPart.diskSlots -> listOf(MountingScrew(area.right.toInt() - 7, area.center.y.toInt(), 8))
-            in ComputerPart.graphicsSlots -> listOf(MountingScrew(area.left.toInt() + 10, area.center.y.toInt(), 8))
+            in ComputerPart.diskSlots -> listOf(MountingScrew(area.right.toInt() - 8, area.center.y.toInt(), 9))
+            in ComputerPart.graphicsSlots -> listOf(MountingScrew(area.left.toInt() + 10, area.center.y.toInt(), 9))
             else -> slot.screws
         }
     }
@@ -44,169 +64,130 @@ internal class BoardGeometry(val layout: BoardLayout) {
     }
 }
 
-private val BoardInk = Color(0xFF14191E)
-private val BoardMetal = Color(0xFFB0BAC2)
-private val BoardGold = Color(0xFFC3A46D)
-private fun DrawScope.tile(color: Color, x: Int, y: Int, w: Int, h: Int) =
-    drawRect(color, Offset(x.toFloat(), y.toFloat()), Size(w.toFloat(), h.toFloat()))
+private val CableInk = Color(0xFF12171D)
+private val CablePlug = Color(0xFF232A33)
+private val CableComb = Color(0xFF1D232B)
+private val CableWhiteHi = Color(0xFFF5F8FB)
+private val CableWhiteMid = Color(0xFFDCE3EA)
+private val CableWhiteShd = Color(0xFFB3BEC9)
+private val CableBlackHi = Color(0xFF56606E)
+private val CableBlackMid = Color(0xFF343B45)
+private val CableBlackShd = Color(0xFF1F242B)
+private val CableAccent = Color(0xFF82E4FC)
 
-internal fun DrawScope.drawBoard(board: BoardGeometry) {
-    val layout = board.layout
+private fun cableTones(isBlack: Boolean): Triple<Color, Color, Color> =
+    if (isBlack) Triple(CableBlackShd, CableBlackMid, CableBlackHi)
+    else Triple(CableWhiteShd, CableWhiteMid, CableWhiteHi)
+
+internal fun DrawScope.drawBoard(board: BoardGeometry, artwork: WorkbenchArtwork? = null) {
     val pcb = board.pcb
-    val substrate = when (layout) {
-        BoardLayout.Steel -> Color(0xFF424954)
-        BoardLayout.PrimeB560, BoardLayout.PrimeH510 -> Color(0xFF443D38)
-        else -> Color(0xFF292C33)
+    val image = artwork?.boardFor(board.layout)
+    if (image != null && image.width > 1 && image.height > 1) {
+        drawImage(
+            image = image,
+            dstOffset = IntOffset(pcb.left.toInt(), pcb.top.toInt()),
+            dstSize = IntSize(pcb.width.toInt(), pcb.height.toInt()),
+            filterQuality = FilterQuality.None,
+        )
+        return
     }
-    val armor = when (layout) {
-        BoardLayout.Aorus -> Color(0xFF545D68)
-        BoardLayout.Steel -> Color(0xFFCBD1D1)
-        BoardLayout.Tuf -> Color(0xFF65686B)
-        BoardLayout.ProVdh -> Color(0xFF484D52)
-        else -> Color(0xFF949CA0)
-    }
-    val accent = when (layout) {
-        BoardLayout.Tuf -> Color(0xFFCCA551)
-        BoardLayout.Aorus -> Color(0xFFBE8055)
-        BoardLayout.Steel -> Color(0xFF8093A2)
-        else -> Color(0xFFB3B8BD)
-    }
-    drawRect(BoardInk, pcb.topLeft, pcb.size)
-    drawRect(substrate, pcb.deflate(5f).topLeft, pcb.deflate(5f).size)
-    val trace = Color(0xFF616262)
-    for (i in 0..14) {
-        val x = 196 + i * 7
-        tile(trace, x, 650 + i * 2, 3, 47)
-        tile(trace, x, 696 + i * 2, 50, 3)
-        tile(trace, 516 + i * 6, 675, 2, 28 + i * 5)
-    }
-    // Rear I/O stack, VRM chokes, eight-pin EPS, 24-pin ATX and the LGA retention frame.
-    for (y in 397..590 step 47) {
-        tile(BoardMetal, 150, y, 33, 35)
-        tile(BoardInk, 151, y + 8, 8, 18)
-    }
-    for (i in 0..6) {
-        tile(BoardInk, 284+i*25, 434, 21, 22)
-        tile(BoardMetal, 287+i*25, 437, 15, 14)
-        tile(BoardInk, 268, 461+i*25, 20, 21)
-        tile(BoardMetal, 271, 464+i*25, 14, 14)
-    }
-    tile(BoardInk, 183, 372, 52, 20)
-    for (i in 0..3) tile(BoardGold, 188+i*12, 377, 5, 8)
-    tile(BoardMetal, 304, 479, 141, 154)
-    tile(BoardInk, 315, 493, 119, 126)
-    for (i in 0..10) for (j in 0..9) tile(BoardGold, 320+i*10, 499+j*12, 3, 4)
-    tile(BoardMetal, 445, 495, 5, 130)
-    tile(BoardInk, pcb.right.toInt()-19, 470, 16, 132)
-    for (i in 0..11) tile(BoardGold, pcb.right.toInt()-14, 474+i*10, 5, 4)
-
-    // Larger models have a rear I/O shroud and heavier VRM heatsinks.
-    val vrmWidth = when (layout) {
-        BoardLayout.Aorus -> 72
-        BoardLayout.Steel, BoardLayout.Tuf -> 62
-        BoardLayout.ProVdh -> 46
-        BoardLayout.PrimeB560 -> 32
-        BoardLayout.PrimeH510 -> 0
-    }
-    if (vrmWidth > 0) {
-        tile(armor, 184, 389, vrmWidth, 221)
-        for (y in 399..588 step 16) tile(BoardInk, 190, y, vrmWidth-12, 5)
-        tile(accent, 184, 599, vrmWidth, 8)
-        if (layout.form == "ATX") {
-            tile(armor, 268, 382, 210, 46)
-            for (x in 278..456 step 15) tile(BoardInk, x, 387, 5, 30)
-        }
-    }
-    tile(armor, 535, 820, 87, 76)
-    for (i in 0..4) tile(accent, 542+i*13, 830+i*4, 7, 40)
-    if (layout == BoardLayout.Steel) {
-        for (i in 0..4) tile(BoardMetal, 183+i*12, 861+i*10, 35, 9)
-    }
-    for (i in 0..3) {
-        tile(BoardInk, 552+i*18, 909, 15, 23)
-        tile(BoardMetal, 555+i*18, 912, 9, 4)
-    }
-    // Coin cell, audio capacitors and short PCIe connectors flank the expansion area.
-    drawCircle(BoardInk, 20f, Offset(555f, 778f))
-    drawCircle(BoardMetal, 15f, Offset(555f, 778f))
-    tile(armor, 548, 776, 12, 3)
-    for (i in 0..4) {
-        tile(BoardGold, 164, 774+i*30, 11, 14)
-        tile(BoardMetal, 166, 775+i*30, 7, 3)
-    }
-    for (y in layout.shortPcieRows) {
-        tile(Color(0xFF666A70), 181, y-7, 56, 14)
-        tile(BoardInk, 185, y-3, 46, 6)
-    }
-    // The Master uses fin stacks, the TUF has yellow corner markings, and the
-    // Steel Legend uses broken light/dark camouflage blocks across the covers.
-    when (layout) {
-        BoardLayout.Aorus -> {
-            for (x in 275..465 step 8) tile(BoardMetal, x, 385, 2, 34)
-            for (i in 0..4) tile(accent, 540+i*10, 842-i*3, 10, 6)
-        }
-        BoardLayout.Tuf -> {
-            for (i in 0..3) tile(accent, 191+i*9, 573-i*6, 6, 16)
-            tile(accent, 539, 872, 55, 5)
-        }
-        BoardLayout.Steel -> {
-            for (i in 0..3) {
-                tile(substrate, 193+(i%2)*17, 420+i*44, 25, 13)
-                tile(BoardMetal, 545+(i%2)*31, 826+i*17, 20, 9)
-            }
-        }
-        else -> Unit
-    }
-    for ((slot, area) in board.sockets) {
-        val x = area.left.toInt()
-        val y = area.center.y.toInt()
-        when (slot) {
-            in ComputerPart.memorySlots -> {
-                val color = if (ComputerPart.memorySlots.indexOf(slot) % 2 == 0) BoardInk else Color(0xFF52555A)
-                drawRect(color, area.topLeft, area.size)
-                tile(BoardGold, x+13, area.top.toInt()+12, 3, 226)
-                for (end in listOf(area.top, area.bottom-10)) tile(BoardMetal, x+2,end.toInt(),25,9)
-            }
-            in ComputerPart.diskSlots -> {
-                tile(BoardInk, x-3, y-15, 16, 30)
-                tile(BoardGold, x+9, y-12, 4, 23)
-                for (hole in listOf(418, 451, 488)) {
-                    tile(BoardMetal, hole-4, y-4, 8, 8)
-                    tile(BoardInk, hole-2, y-2, 4, 4)
-                }
-            }
-            in ComputerPart.graphicsSlots -> {
-                tile(if (slot == ComputerPart.GraphicsCard && vrmWidth >= 46) BoardMetal else Color(0xFF54595B),
-                    178, y-11, 305, 22)
-                tile(BoardInk, 184, y-5, 285, 9)
-                tile(BoardGold, 207, y-5, 3, 9)
-                tile(BoardMetal, 477, y-8, 12, 15)
-            }
-            else -> Unit
-        }
-    }
+    drawRect(CableInk, pcb.topLeft, pcb.size)
+    drawRect(Color(0xFF292C33), pcb.deflate(5f).topLeft, pcb.deflate(5f).size)
 }
 
-internal fun DrawScope.drawGraphicsLead(slot: ComputerPart, board: BoardGeometry) {
-    val area = board.sockets.getValue(slot)
-    val i = ComputerPart.graphicsLeads.indexOf(slot)
-    val x = area.right - 4
-    val y = area.center.y
-    val path = listOf(Offset(area.left,y), Offset(x,y), Offset(x,974f + i*8),
-        Offset(466f+i*9,1000f+i*7), Offset(449f+i*5,1101f))
-    for ((a,b) in path.zipWithNext()) drawLine(BoardInk,a,b,10f)
-    for ((a,b) in path.zipWithNext()) drawLine(BoardGold,a,b,3f)
-    drawRect(Color(0xFF3C4145), area.topLeft, Size(20f, area.height))
+internal fun DrawScope.drawMotherboardLead(board: BoardGeometry, isBlack: Boolean = false) {
+    val (shd, mid, hi) = cableTones(isBlack)
+    // 1. 24-pin ATX braided modular cable: board right edge (702..726, 480..600) -> right rubber grommet (740..770)
+    drawRect(CableInk, Offset(700f, 478f), Size(26f, 124f))
+    drawRect(CablePlug, Offset(703f, 481f), Size(20f, 118f))
+    for (i in 0 until 6) {
+        val y = 488f + i * 19f
+        drawRect(CableInk, Offset(722f, y - 2f), Size(50f, 14f))
+        drawRect(shd, Offset(724f, y), Size(46f, 10f))
+        drawRect(mid, Offset(724f, y), Size(46f, 7f))
+        drawRect(hi, Offset(724f, y), Size(46f, 3f))
+    }
+    // Sleek dark cable comb holding the 24-pin strands neatly aligned
+    drawRect(CableInk, Offset(740f, 480f), Size(10f, 120f))
+    drawRect(CableComb, Offset(742f, 482f), Size(6f, 116f))
+    drawRect(CableInk.copy(alpha = 0.7f), Offset(762f, 480f), Size(10f, 120f))
+
+    // 2. 8-pin EPS braided cable: top-left EPS header (276..356, 304..322) -> top rubber grommet (288..304)
+    drawRect(CableInk, Offset(276f, 304f), Size(80f, 18f))
+    drawRect(CablePlug, Offset(279f, 307f), Size(74f, 12f))
+    for (i in 0 until 4) {
+        val x = 283f + i * 18f
+        drawRect(CableInk, Offset(x - 2f, 286f), Size(13f, 20f))
+        drawRect(shd, Offset(x, 288f), Size(9f, 16f))
+        drawRect(mid, Offset(x, 288f), Size(6f, 16f))
+        drawRect(hi, Offset(x, 288f), Size(3f, 16f))
+    }
+    drawRect(CableInk, Offset(278f, 294f), Size(76f, 6f))
+    drawRect(CableComb, Offset(280f, 295f), Size(72f, 4f))
+}
+
+internal fun DrawScope.drawGraphicsLead(slot: ComputerPart, board: BoardGeometry, isBlack: Boolean = false) {
+    val (shd, mid, hi) = cableTones(isBlack)
+    val gpu = board.sockets[ComputerPart.graphicsSlots[ComputerPart.graphicsLeads.indexOf(slot)]] ?: return
+    val plugX = 594f
+    val plugY = gpu.top - 5f
+    // Sleek 12VHPWR / 8-pin connector plugged into GPU upper-right socket
+    drawRect(CableInk, Offset(plugX, plugY), Size(46f, 24f))
+    drawRect(CablePlug, Offset(plugX + 3f, plugY + 3f), Size(40f, 18f))
+    drawRect(CableAccent, Offset(plugX + 8f, plugY + 7f), Size(30f, 3f))
+
+    // 4 parallel braided strands sweeping right into the case rubber cable grommet (x = 768)
+    val startX = plugX + 42f
+    val endX = 768f
+    val span = endX - startX
+    for (i in 0 until 4) {
+        val y = gpu.top - 2f + i * 10f
+        drawRect(CableInk, Offset(startX, y - 1f), Size(span, 9f))
+        drawRect(shd, Offset(startX, y), Size(span - 2f, 7f))
+        drawRect(mid, Offset(startX, y), Size(span - 2f, 5f))
+        drawRect(hi, Offset(startX, y), Size(span - 2f, 2f))
+    }
+    // Two dark cable combs for clean custom sleeved look
+    for (combX in listOf(674f, 722f)) {
+        drawRect(CableInk, Offset(combX, gpu.top - 5f), Size(10f, 44f))
+        drawRect(CableComb, Offset(combX + 2f, gpu.top - 3f), Size(6f, 40f))
+    }
+    drawRect(CableInk.copy(alpha = 0.7f), Offset(endX - 8f, gpu.top - 4f), Size(10f, 42f))
+}
+
+internal fun DrawScope.drawDriveLead(isBlack: Boolean = false) {
+    val (shd, mid, hi) = cableTones(isBlack)
+    // Clean non-occluding SATA cable seated strictly in the 72px channel (x=444..518) between PSU & Drive bay
+    drawRect(CableInk, Offset(496f, 1122f), Size(22f, 54f))
+    drawRect(CablePlug, Offset(499f, 1125f), Size(16f, 48f))
+    drawRect(CableAccent, Offset(502f, 1131f), Size(3f, 36f))
+    // 3 crisp braided strands from PSU modular port (x=444) into the SATA connector (x=496)
+    for (i in 0 until 3) {
+        val y = 1129f + i * 15f
+        drawRect(CableInk, Offset(444f, y - 1f), Size(54f, 10f))
+        drawRect(shd, Offset(446f, y), Size(50f, 8f))
+        drawRect(mid, Offset(446f, y), Size(50f, 5f))
+        drawRect(hi, Offset(446f, y), Size(50f, 2f))
+    }
+    // Neat vertical cable comb centered in the gap
+    drawRect(CableInk, Offset(466f, 1124f), Size(9f, 48f))
+    drawRect(CableComb, Offset(468f, 1126f), Size(5f, 44f))
+    // Slim SATA data ribbon dropping cleanly into the bottom pass-through grommet (no overlap with PSU or drive)
+    drawRect(CableInk, Offset(480f, 1172f), Size(14f, 62f))
+    drawRect(shd, Offset(482f, 1172f), Size(10f, 60f))
+    drawRect(mid, Offset(483f, 1172f), Size(7f, 60f))
+    drawRect(hi, Offset(484f, 1172f), Size(3f, 60f))
+    drawRect(CableInk.copy(alpha = 0.7f), Offset(478f, 1226f), Size(18f, 8f))
 }
 
 @Composable
-internal fun BoardThumbnail(layout: BoardLayout, modifier: Modifier) {
+internal fun BoardThumbnail(layout: BoardLayout, modifier: Modifier, artwork: WorkbenchArtwork? = null) {
     Canvas(modifier) {
         val board = BoardGeometry[layout]
         val scale = minOf(size.width / board.pcb.width, size.height / board.pcb.height)
         withTransform({
-            translate(center.x-board.pcb.center.x*scale, center.y-board.pcb.center.y*scale)
+            translate(center.x - board.pcb.center.x * scale, center.y - board.pcb.center.y * scale)
             scale(scale, scale, pivot = Offset.Zero)
-        }) { drawBoard(board) }
+        }) { drawBoard(board, artwork) }
     }
 }

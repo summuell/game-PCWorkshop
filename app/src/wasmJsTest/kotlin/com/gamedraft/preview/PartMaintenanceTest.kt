@@ -9,46 +9,75 @@ import kotlin.test.assertSame
 class PartMaintenanceTest {
     @Test
     fun repairUsesHalfTheDurabilityAndLocksOutZero() {
-        val disk = item(1, Product.Nvme512, 81).let { it.copy(part = it.part.copy(system = DiskSystem.Reinstalled)) }
-        val session = RepairSession(inventory = listOf(disk))
-        assertEquals(40.5, disk.repairChance)
+        val disk = item(1, Product.Pro990_2T, 81).let { it.copy(part = it.part.copy(system = DiskSystem.Reinstalled)) }
+        val locked = RepairSession(inventory = listOf(disk))
+        assertEquals(0.0, locked.repairChance(disk))
+        assertSame(locked, locked.repairPart(1, FixedRoll(0.0)))
+
+        val session = locked.buyTool(ShopTool.RepairBench)
+        assertEquals(40.5, session.repairChance(disk))
         val success = session.repairPart(1, FixedRoll(40.49))
         assertEquals(100, success.inventory.single().part.durability)
         assertEquals(DiskSystem.Reinstalled, success.inventory.single().part.system)
+        assertEquals(0.0, success.repairChance(success.inventory.single()))
+        assertSame(success, success.repairPart(1, FixedRoll(0.0)))
         val failure = session.repairPart(1, FixedRoll(40.5))
         assertEquals(0, failure.inventory.single().part.durability)
         val restored = GameSave.decode(GameSave("now", failure).encode()).session
         assertSame(restored, restored.repairPart(1, FixedRoll(0.0)))
+
+        // Lv.2 (+20%), Lv.3 (+40%), Lv.4 (+60%, capped at 100%) - requires matching Studio level
+        val halfDurability = item(2, Product.I7_13700K, 50)
+        val lv2 = session.buyTool(ShopTool.StudioLv2).buyTool(ShopTool.RepairLv2)
+        val lv3 = lv2.buyTool(ShopTool.StudioLv3).buyTool(ShopTool.RepairLv3)
+        val lv4 = lv3.buyTool(ShopTool.StudioLv4).buyTool(ShopTool.RepairLv4)
+        assertEquals(45.0, lv2.repairChance(halfDurability))
+        assertEquals(65.0, lv3.repairChance(halfDurability))
+        assertEquals(85.0, lv4.repairChance(halfDurability))
+        assertEquals(60.5, lv2.repairChance(disk))
+        assertEquals(80.5, lv3.repairChance(disk))
+        assertEquals(100.0, lv4.repairChance(disk))
+        assertEquals(0.0, lv4.repairChance(item(3, Product.I7_13700K, 0)))
     }
 
     @Test
     fun mergeConsumesOnlyTheMatchingDonorAndPreservesThePrimaryDiskSystem() {
-        val primary = item(1, Product.Nvme512, 0).let { it.copy(part = it.part.copy(system = DiskSystem.Reinstalled)) }
-        val donor = item(2, Product.Nvme512, 9)
-        val differentSize = item(3, Product.Kc3000_1T, 70)
-        val wrongCapacity = item(4, Product.Nvme512, 60).let {
+        val primary = item(1, Product.Pro990_2T, 0).let { it.copy(part = it.part.copy(system = DiskSystem.Reinstalled)) }
+        val donor = item(2, Product.Pro990_2T, 9)
+        val wrongCapacity = item(3, Product.Pro990_2T, 60).let {
             it.copy(part = it.part.copy(specification = it.part.specification.copy(capacityGb = 1024)))
         }
-        val wrongModel = item(5, Product.Sa510_500, 100)
-        val session = RepairSession(inventory = listOf(primary, donor, differentSize, wrongCapacity, wrongModel))
+        val wrongModel = item(4, Product.I7_13700K, 100)
+        val locked = RepairSession(inventory = listOf(primary, donor, wrongCapacity, wrongModel))
+        assertNull(locked.mergedDurability(primary, donor))
+        assertSame(locked, locked.mergeParts(1, 2))
+
+        val session = locked.buyTool(ShopTool.RepairBench)
         assertSame(session, session.mergeParts(1, 1))
-        for (id in listOf(3, 4, 5)) assertSame(session, session.mergeParts(1, id))
-        assertEquals(16, primary.mergedDurability(donor))
+        for (id in listOf(3, 4)) assertSame(session, session.mergeParts(1, id))
+        assertEquals(16, session.mergedDurability(primary, donor))
         val merged = session.mergeParts(1, 2)
-        assertEquals(listOf(1, 3, 4, 5), merged.inventory.map { it.id })
+        assertEquals(listOf(1, 3, 4), merged.inventory.map { it.id })
         assertEquals(16, merged.inventory.first().part.durability)
         assertEquals(DiskSystem.Reinstalled, merged.inventory.first().part.system)
-        assertEquals(100, item(6, Product.I5, 90).mergedDurability(item(7, Product.I5, 90)))
-        assertEquals(63, item(8, Product.I5, 39).mergedDurability(item(9, Product.I5, 40)))
+        assertEquals(100, item(6, Product.I7_13700K, 90).mergedDurability(item(7, Product.I7_13700K, 90)))
+        val a = item(8, Product.I7_13700K, 39)
+        val b = item(9, Product.I7_13700K, 40)
+        assertEquals(63, a.mergedDurability(b, mergeLevel = 1))
+        assertEquals(67, a.mergedDurability(b, mergeLevel = 2))
+        assertEquals(72, a.mergedDurability(b, mergeLevel = 3))
+        assertEquals(79, a.mergedDurability(b, mergeLevel = 4))
+        assertNull(item(10, Product.I7_13700K, 100).mergedDurability(item(11, Product.I7_13700K, 60)))
+        assertNull(item(12, Product.I7_13700K, 60).mergedDurability(item(13, Product.I7_13700K, 100)))
     }
 
     @Test
     fun protectsStoredComputersAndSeparatesCasePanels() {
-        val loose = item(1, Product.Air903, 80)
+        val loose = item(1, Product.Frame4000D, 80)
         val stored = loose.copy(id = 2, storedComputer = StoredComputer(
-            ComputerAssembly(setOf(ComputerPart.Chassis)), mapOf(ComputerPart.Chassis to loose.part), ComputerPart.HardDrive))
+            ComputerAssembly(setOf(ComputerPart.Chassis)), mapOf(ComputerPart.Chassis to loose.part), ComputerPart.SolidStateDrive))
         val panel = loose.copy(id = 3, type = ComputerPart.SidePanel)
-        val legacy = item(4, Product.Air903, 60).copy(part = loose.part.copy(product = null))
+        val legacy = item(4, Product.Frame4000D, 60).copy(part = loose.part.copy(product = null))
         val session = RepairSession(inventory = listOf(loose, stored, panel, legacy))
         assertSame(session, session.repairPart(2, FixedRoll(0.0)))
         assertNull(loose.mergedDurability(stored))

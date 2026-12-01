@@ -5,7 +5,7 @@ internal enum class ShopCategory(val label: String) {
     Drives("硬盘"), Cables("线材"), Tools("工具")
 }
 
-internal enum class CaseStyle { Mesh, Glass, Slats, Solid, Perforated }
+internal enum class CaseStyle { White, North, Blue, Gold, Gray }
 
 internal enum class DriveInterface(val label: String) {
     Nvme("M.2 2280 · NVMe"), SataSsd("2.5 英寸 · SATA SSD"), SataHdd("3.5 英寸 · SATA HDD")
@@ -14,10 +14,134 @@ internal enum class DriveInterface(val label: String) {
 internal data class DriveModel(val connection: DriveInterface, val readSpeedMb: Int)
 internal data class GraphicsModel(val boardWatts: Int, val powerPins: Int, val memoryType: String, val fans: Int = 2)
 
-internal const val StartingBalance = 50_000
+internal enum class ScrewdriverTier(
+    val level: Int,
+    val label: String,
+    val holdMillis: Int,
+    val allScrewsAtOnce: Boolean,
+) {
+    Starter(1, "初级螺丝刀 Lv.1", 900, false),
+    Advanced(2, "高级螺丝刀 Lv.2", 600, false),
+    Electric(3, "电动螺丝刀 Lv.3", 300, false),
+    ProElectric(4, "高级电动螺丝刀 Lv.4", 300, true),
+}
 
-internal fun yuan(amount: Int): String =
-    "¥" + amount.toString().reversed().chunked(3).joinToString(",").reversed()
+internal enum class MeterTier(val level: Int, val durationMillis: Int) {
+    Lv1(1, 1700),
+    Lv2(2, 1200),
+    Lv3(3, 700),
+    Lv4(4, 200);
+
+    companion object {
+        fun forLevel(level: Int): MeterTier = entries.firstOrNull { it.level == level } ?: Lv1
+    }
+}
+
+internal enum class RepairTier(val level: Int, val bonusChance: Double) {
+    Lv1(1, 0.0),
+    Lv2(2, 20.0),
+    Lv3(3, 40.0),
+    Lv4(4, 60.0);
+
+    companion object {
+        fun forLevel(level: Int): RepairTier = entries.firstOrNull { it.level == level } ?: Lv1
+    }
+}
+
+internal enum class MergeTier(val level: Int, val ratioPercent: Int) {
+    Lv1(1, 80),
+    Lv2(2, 86),
+    Lv3(3, 92),
+    Lv4(4, 100);
+
+    companion object {
+        fun forLevel(level: Int): MergeTier = entries.firstOrNull { it.level == level } ?: Lv1
+    }
+}
+
+internal enum class StudioTier(val level: Int, val label: String) {
+    Lv1(1, "工作室 Lv.1"),
+    Lv2(2, "工作室 Lv.2"),
+    Lv3(3, "工作室 Lv.3"),
+    Lv4(4, "工作室 Lv.4");
+
+    companion object {
+        fun forLevel(level: Int): StudioTier = entries.firstOrNull { it.level == level } ?: Lv1
+    }
+}
+
+internal enum class WorkbenchTier(val level: Int, val benchCount: Int) {
+    Lv1(1, 1),
+    Lv2(2, 2),
+    Lv3(3, 3),
+    Lv4(4, 4);
+
+    companion object {
+        fun forLevel(level: Int): WorkbenchTier = entries.firstOrNull { it.level == level } ?: Lv1
+    }
+}
+
+internal enum class ShopTool(
+    val shopName: String,
+    val detail: String,
+    val price: Int,
+    val studioTier: StudioTier? = null,
+    val workbenchTier: WorkbenchTier? = null,
+    val driverTier: ScrewdriverTier? = null,
+    val powerMeterTier: MeterTier? = null,
+    val thermalMeterTier: MeterTier? = null,
+    val repairTier: RepairTier? = null,
+    val mergeTier: MergeTier? = null,
+    val unlocksRepairBench: Boolean = false,
+    val isUpgrade: Boolean = false,
+) {
+    ThermalPaste("工具-CPU 硅脂", "可用 10 次 · 用完可再购", 49),
+    PowerMeter("工具-功率检测工具", "Lv.1 · 检测耗时 1700 ms · 开机检测整机功耗", 399, powerMeterTier = MeterTier.Lv1),
+    ThermalMeter("工具-散热检测工具", "Lv.1 · 检测耗时 1700 ms · 开机检测散热效果", 399, thermalMeterTier = MeterTier.Lv1),
+    RepairBench("工具-修复台", "解锁维修台 · 获得 Lv.1 修复与 Lv.1 合并", 999, unlocksRepairBench = true),
+    StudioLv2("升级-工作室 Lv.2", "扩建工坊 · 解锁全部设备 Lv.2 升级资格", 8_000, studioTier = StudioTier.Lv2, isUpgrade = true),
+    StudioLv3("升级-工作室 Lv.3", "专业工坊 · 解锁全部设备 Lv.3 升级资格", 22_000, studioTier = StudioTier.Lv3, isUpgrade = true),
+    StudioLv4("升级-工作室 Lv.4", "旗舰工坊 · 解锁全部设备 Lv.4 升级资格", 55_000, studioTier = StudioTier.Lv4, isUpgrade = true),
+    WorkbenchLv2("升级-工作台扩建 Lv.2", "工位扩充至 2 个 · 支持同时处理 2 台电脑", 1_999, workbenchTier = WorkbenchTier.Lv2, isUpgrade = true),
+    WorkbenchLv3("升级-工作台扩建 Lv.3", "工位扩充至 3 个 · 支持同时处理 3 台电脑", 4_999, workbenchTier = WorkbenchTier.Lv3, isUpgrade = true),
+    WorkbenchLv4("升级-工作台扩建 Lv.4", "工位扩充至 4 个 · 支持同时处理 4 台电脑", 9_999, workbenchTier = WorkbenchTier.Lv4, isUpgrade = true),
+    AdvancedDriver("升级-高级螺丝刀 Lv.2", "拆装螺丝 600 ms (2/3)", 299, driverTier = ScrewdriverTier.Advanced, isUpgrade = true),
+    ElectricDriver("升级-电动螺丝刀 Lv.3", "拆装螺丝 300 ms (1/3)", 899, driverTier = ScrewdriverTier.Electric, isUpgrade = true),
+    ProElectricDriver("升级-高级电动螺丝刀 Lv.4", "300 ms (1/3) · 单件全部一次完成", 1899, driverTier = ScrewdriverTier.ProElectric, isUpgrade = true),
+    PowerMeterLv2("升级-功率检测工具 Lv.2", "检测耗时降至 1200 ms", 299, powerMeterTier = MeterTier.Lv2, isUpgrade = true),
+    PowerMeterLv3("升级-功率检测工具 Lv.3", "检测耗时降至 700 ms", 699, powerMeterTier = MeterTier.Lv3, isUpgrade = true),
+    PowerMeterLv4("升级-功率检测工具 Lv.4", "检测耗时降至 200 ms", 1299, powerMeterTier = MeterTier.Lv4, isUpgrade = true),
+    ThermalMeterLv2("升级-散热检测工具 Lv.2", "检测耗时降至 1200 ms", 299, thermalMeterTier = MeterTier.Lv2, isUpgrade = true),
+    ThermalMeterLv3("升级-散热检测工具 Lv.3", "检测耗时降至 700 ms", 699, thermalMeterTier = MeterTier.Lv3, isUpgrade = true),
+    ThermalMeterLv4("升级-散热检测工具 Lv.4", "检测耗时降至 200 ms", 1299, thermalMeterTier = MeterTier.Lv4, isUpgrade = true),
+    RepairLv2("升级-修复 Lv.2", "修复成功率固定 +20%", 499, repairTier = RepairTier.Lv2, isUpgrade = true),
+    RepairLv3("升级-修复 Lv.3", "修复成功率固定 +40%", 1199, repairTier = RepairTier.Lv3, isUpgrade = true),
+    RepairLv4("升级-修复 Lv.4", "修复成功率固定 +60%", 2399, repairTier = RepairTier.Lv4, isUpgrade = true),
+    MergeLv2("升级-合并 Lv.2", "合并耐久系数提升至 86%", 499, mergeTier = MergeTier.Lv2, isUpgrade = true),
+    MergeLv3("升级-合并 Lv.3", "合并耐久系数提升至 92%", 1199, mergeTier = MergeTier.Lv3, isUpgrade = true),
+    MergeLv4("升级-合并 Lv.4", "合并耐久系数 100% · 两件耐久直接相加", 2399, mergeTier = MergeTier.Lv4, isUpgrade = true);
+
+    val requiredStudioLevel: Int
+        get() = if (!isUpgrade || studioTier != null) {
+            1
+        } else {
+            workbenchTier?.level ?: driverTier?.level ?: powerMeterTier?.level ?: thermalMeterTier?.level ?: repairTier?.level ?: mergeTier?.level ?: 1
+        }
+
+    companion object {
+        val baseTools: List<ShopTool> = entries.filter { !it.isUpgrade }
+    }
+}
+
+internal const val PasteTubeUses = 10
+internal const val StartingBalance = 150_000
+
+internal fun yuan(amount: Int): String {
+    val neg = amount < 0
+    val abs = if (neg) -amount.toLong() else amount.toLong()
+    val formatted = abs.toString().reversed().chunked(3).joinToString(",").reversed()
+    return if (neg) "-¥$formatted" else "¥$formatted"
+}
 
 internal enum class Product(
     val category: ShopCategory,
@@ -31,83 +155,138 @@ internal enum class Product(
     val board: BoardLayout? = null,
     val drive: DriveModel? = null,
     val graphics: GraphicsModel? = null,
+    val cpuHeatWatts: Int = 0,
+    val coolerWatts: Int = 0,
+    val isBlackCable: Boolean = false,
 ) {
-    Air903(ShopCategory.Cases, ComputerPart.Chassis, "君主-AIR 903 BASE-黑色", "AIR 903", "黑色 · 网孔前板", 399, caseStyle = CaseStyle.Mesh),
-    H5Flow(ShopCategory.Cases, ComputerPart.Chassis, "恩杰-H5 Flow-白色", "H5 Flow", "白色 · 玻璃侧板", 499, caseStyle = CaseStyle.Glass),
-    North(ShopCategory.Cases, ComputerPart.Chassis, "分形工艺-North-炭黑色", "North", "炭黑色 · 胡桃木格栅", 999, caseStyle = CaseStyle.Slats),
-    PureBase500(ShopCategory.Cases, ComputerPart.Chassis, "德商必酷-Pure Base 500-深灰色", "Pure Base 500", "深灰色 · 封闭式面板", 449, caseStyle = CaseStyle.Solid),
-    Frame4000D(ShopCategory.Cases, ComputerPart.Chassis, "海盗船-FRAME 4000D-白色", "FRAME 4000D", "白色 · 三角孔前板", 599, caseStyle = CaseStyle.Perforated),
-    Z590Master(ShopCategory.Board, ComputerPart.Motherboard, "技嘉-Z590 AORUS MASTER", "Z590 AORUS MASTER",
-        BoardLayout.Aorus.description, 1499, board = BoardLayout.Aorus),
-    TufZ590(ShopCategory.Board, ComputerPart.Motherboard, "华硕-TUF GAMING Z590-PLUS WIFI", "TUF GAMING Z590-PLUS WIFI",
-        BoardLayout.Tuf.description, 999, board = BoardLayout.Tuf),
-    H570Steel(ShopCategory.Board, ComputerPart.Motherboard, "华擎-H570 Steel Legend", "H570 Steel Legend",
-        BoardLayout.Steel.description, 749, board = BoardLayout.Steel),
-    B560ProVdh(ShopCategory.Board, ComputerPart.Motherboard, "微星-B560M PRO-VDH", "B560M PRO-VDH",
-        BoardLayout.ProVdh.description, 519, board = BoardLayout.ProVdh),
-    B560(ShopCategory.Board, ComputerPart.Motherboard, "华硕-PRIME B560M-K", "ASUS PRIME B560M-K",
-        BoardLayout.PrimeB560.description, 449, board = BoardLayout.PrimeB560),
-    H510(ShopCategory.Board, ComputerPart.Motherboard, "华硕-PRIME H510M-K", "ASUS PRIME H510M-K",
-        BoardLayout.PrimeH510.description, 329, board = BoardLayout.PrimeH510),
-    I5(ShopCategory.Cpu, ComputerPart.Processor, "英特尔-酷睿-i5-11400F", "Intel Core i5-11400F", "6 核 12 线程 · LGA1200", 499),
-    CpuCooler(ShopCategory.Cooling, ComputerPart.Cooler, "英特尔-LGA1200-原装散热器", "Intel LGA1200", "下压式风冷 · LGA1200", 59),
-    Dimm4(ShopCategory.Ram, ComputerPart.MemoryLeft, "英睿达-DDR4-2666-4GB", "Crucial CT4G4DFS8266",
-        "台式机 DIMM · 单条", 49, memory(4, 2666)),
-    ValueRam8(ShopCategory.Ram, ComputerPart.MemoryLeft, "金士顿-ValueRAM-DDR4-2666-8GB", "Kingston KVR26N19S8/8",
-        "台式机 DIMM · 单条", 89, memory(8, 2666)),
-    Dimm8(ShopCategory.Ram, ComputerPart.MemoryLeft, "金士顿-FURY Beast-DDR4-3200-8GB", "Kingston KF432C16BB/8",
+    Frame4000D(ShopCategory.Cases, ComputerPart.Chassis, "海盗船-FRAME 4000D-白色", "FRAME 4000D", "白色 · 玻璃侧板", 599, caseStyle = CaseStyle.White),
+    NorthWalnut(ShopCategory.Cases, ComputerPart.Chassis, "分形工艺-North-炭黑色", "North", "炭黑色 · 胡桃木格栅", 999, caseStyle = CaseStyle.North),
+    Air903Blue(ShopCategory.Cases, ComputerPart.Chassis, "君主-AIR 903-蓝色", "AIR 903 Blue", "蓝色 · 网孔前板", 429, caseStyle = CaseStyle.Blue),
+    H5FlowGold(ShopCategory.Cases, ComputerPart.Chassis, "恩杰-H5 Flow-黑金色", "H5 Flow Gold", "黑金色 · 玻璃侧板", 549, caseStyle = CaseStyle.Gold),
+    PureBaseGray(ShopCategory.Cases, ComputerPart.Chassis, "德商必酷-Pure Base 500-深灰色", "Pure Base 500", "深灰色 · 玻璃侧板", 499, caseStyle = CaseStyle.Gray),
+    PrimeH610M(ShopCategory.Board, ComputerPart.Motherboard, "华硕-PRIME H610M-A", "ASUS PRIME H610M-A",
+        BoardLayout.PrimeH610M.description, 549, board = BoardLayout.PrimeH610M),
+    TufB650M(ShopCategory.Board, ComputerPart.Motherboard, "华硕-TUF GAMING B650M-PLUS", "ASUS TUF B650M-PLUS",
+        BoardLayout.TufB650M.description, 1099, board = BoardLayout.TufB650M),
+    MortarB760M(ShopCategory.Board, ComputerPart.Motherboard, "微星-MAG B760M MORTAR WIFI", "MSI MAG B760M MORTAR WIFI",
+        BoardLayout.MortarB760M.description, 1149, board = BoardLayout.MortarB760M),
+    AorusB650E(ShopCategory.Board, ComputerPart.Motherboard, "技嘉-B650E AORUS ELITE AX ICE", "B650E AORUS ELITE AX ICE",
+        BoardLayout.AorusB650E.description, 1599, board = BoardLayout.AorusB650E),
+    TomahawkZ790(ShopCategory.Board, ComputerPart.Motherboard, "微星-MAG Z790 TOMAHAWK WIFI", "MSI MAG Z790 TOMAHAWK WIFI",
+        BoardLayout.TomahawkZ790.description, 1799, board = BoardLayout.TomahawkZ790),
+    RogZ790A(ShopCategory.Board, ComputerPart.Motherboard, "华硕-ROG STRIX Z790-A GAMING WIFI", "ROG STRIX Z790-A GAMING WIFI",
+        BoardLayout.RogZ790A.description, 2199, board = BoardLayout.RogZ790A),
+    CarbonX870E(ShopCategory.Board, ComputerPart.Motherboard, "微星-MPG X870E CARBON WIFI", "MSI MPG X870E CARBON WIFI",
+        BoardLayout.CarbonX870E.description, 3299, board = BoardLayout.CarbonX870E),
+    HeroZ890(ShopCategory.Board, ComputerPart.Motherboard, "华硕-ROG MAXIMUS Z890 HERO", "ROG MAXIMUS Z890 HERO",
+        BoardLayout.HeroZ890.description, 4599, board = BoardLayout.HeroZ890),
+    I3_12100F(ShopCategory.Cpu, ComputerPart.Processor, "英特尔-酷睿-i3-12100F", "Intel Core i3-12100F", "4 核 8 线程 · LGA1700", 499, cpuHeatWatts = 60),
+    I5_12400F(ShopCategory.Cpu, ComputerPart.Processor, "英特尔-酷睿-i5-12400F", "Intel Core i5-12400F", "6 核 12 线程 · LGA1700", 799, cpuHeatWatts = 65),
+    I5_13600KF(ShopCategory.Cpu, ComputerPart.Processor, "英特尔-酷睿-i5-13600KF", "Intel Core i5-13600KF", "14 核 20 线程 · LGA1700", 1599, cpuHeatWatts = 150),
+    I7_13700K(ShopCategory.Cpu, ComputerPart.Processor, "英特尔-酷睿-i7-13700K", "Intel Core i7-13700K", "16 核 24 线程 · LGA1700", 2299, cpuHeatWatts = 210),
+    I7_14700K(ShopCategory.Cpu, ComputerPart.Processor, "英特尔-酷睿-i7-14700K", "Intel Core i7-14700K", "20 核 28 线程 · LGA1700", 2799, cpuHeatWatts = 230),
+    I9_14900K(ShopCategory.Cpu, ComputerPart.Processor, "英特尔-酷睿-i9-14900K", "Intel Core i9-14900K", "24 核 32 线程 · LGA1700", 3699, cpuHeatWatts = 255),
+    R5_5600(ShopCategory.Cpu, ComputerPart.Processor, "AMD-Ryzen 5-5600", "AMD Ryzen 5 5600", "6 核 12 线程 · AM4", 699, cpuHeatWatts = 65),
+    R5_7500F(ShopCategory.Cpu, ComputerPart.Processor, "AMD-Ryzen 5-7500F", "AMD Ryzen 5 7500F", "6 核 12 线程 · AM5", 1049, cpuHeatWatts = 65),
+    R7_5700X3D(ShopCategory.Cpu, ComputerPart.Processor, "AMD-Ryzen 7-5700X3D", "AMD Ryzen 7 5700X3D", "8 核 16 线程 · AM4", 1399, cpuHeatWatts = 105),
+    R7_7800X3D(ShopCategory.Cpu, ComputerPart.Processor, "AMD-Ryzen 7-7800X3D", "AMD Ryzen 7 7800X3D", "8 核 16 线程 · AM5", 2599, cpuHeatWatts = 120),
+    R7_9800X3D(ShopCategory.Cpu, ComputerPart.Processor, "AMD-Ryzen 7-9800X3D", "AMD Ryzen 7 9800X3D", "8 核 16 线程 · AM5", 3799, cpuHeatWatts = 120),
+    R9_9950X(ShopCategory.Cpu, ComputerPart.Processor, "AMD-Ryzen 9-9950X", "AMD Ryzen 9 9950X", "16 核 32 线程 · AM5", 4499, cpuHeatWatts = 170),
+    CoolerBoxBlack(ShopCategory.Cooling, ComputerPart.Cooler, "通用-下压式风冷-黑色", "Stock Low-Profile Black", "下压式风冷 · 黑色", 39, coolerWatts = 95),
+    CoolerAx120(ShopCategory.Cooling, ComputerPart.Cooler, "Thermalright-AX120-风冷-黑色", "Thermalright AX120 R SE", "单风冷 · 黑色", 79, coolerWatts = 145),
+    CoolerAk400White(ShopCategory.Cooling, ComputerPart.Cooler, "DeepCool-AK400-风冷-白色", "DeepCool AK400 WH", "单风冷 · 白色", 129, coolerWatts = 180),
+    WhiteCooler(ShopCategory.Cooling, ComputerPart.Cooler, "Thermalright-PA120-风冷-白色", "Thermalright PA120 WHITE", "风冷 · 白色", 199, coolerWatts = 220),
+    CoolerAio240White(ShopCategory.Cooling, ComputerPart.Cooler, "Valkyrie-AIO 240-冷头-白色", "Valkyrie A240 White", "AIO 240 · 白色", 299, coolerWatts = 250),
+    CoolerD15Black(ShopCategory.Cooling, ComputerPart.Cooler, "Noctua-NH-D15-风冷-黑色", "Noctua NH-D15 chromax.black", "风冷 · 黑色", 599, coolerWatts = 265),
+    CoolerAio360Black(ShopCategory.Cooling, ComputerPart.Cooler, "华硕-ROG AIO 360-冷头-黑色", "ROG RYUJIN III 360", "AIO 360 · 黑色", 1499, coolerWatts = 320),
+    SamsungDdr4_8G_2666(ShopCategory.Ram, ComputerPart.MemoryLeft, "三星-DDR4-2666-8GB", "Samsung DDR4-2666 8GB",
+        "台式机 DIMM · 单条", 109, memory(8, 2666)),
+    SamsungDdr4_16G_3200(ShopCategory.Ram, ComputerPart.MemoryLeft, "三星-DDR4-3200-16GB", "Samsung DDR4-3200 16GB",
+        "台式机 DIMM · 单条", 219, memory(16, 3200)),
+    SamsungDdr5_16G_4800(ShopCategory.Ram, ComputerPart.MemoryLeft, "三星-DDR5-4800-16GB", "Samsung DDR5-4800 16GB",
+        "台式机 DIMM · 单条", 299, memory(16, 4800)),
+    SamsungDdr5_16G_5600(ShopCategory.Ram, ComputerPart.MemoryLeft, "三星-DDR5-5600-16GB", "Samsung DDR5-5600 16GB",
+        "台式机 DIMM · 单条", 349, memory(16, 5600)),
+    SamsungDdr5_32G_5600(ShopCategory.Ram, ComputerPart.MemoryLeft, "三星-DDR5-5600-32GB", "Samsung DDR5-5600 32GB",
+        "台式机 DIMM · 单条", 649, memory(32, 5600)),
+    HynixDdr4_8G_3200(ShopCategory.Ram, ComputerPart.MemoryLeft, "SK Hynix-DDR4-3200-8GB", "SK Hynix DDR4-3200 8GB",
         "台式机 DIMM · 单条", 119, memory(8, 3200)),
-    Fury16_2666(ShopCategory.Ram, ComputerPart.MemoryLeft, "金士顿-FURY Beast-DDR4-2666-16GB", "Kingston KF426C16BB/16",
-        "台式机 DIMM · 单条", 169, memory(16, 2666)),
-    Dimm16(ShopCategory.Ram, ComputerPart.MemoryLeft, "金士顿-FURY Beast-DDR4-3200-16GB", "Kingston KF432C16BB/16",
-        "台式机 DIMM · 单条", 199, memory(16, 3200)),
-    Fury32_3200(ShopCategory.Ram, ComputerPart.MemoryLeft, "金士顿-FURY Beast-DDR4-3200-32GB", "Kingston KF432C16BB/32",
-        "台式机 DIMM · 单条", 369, memory(32, 3200)),
-    Fury32_3600(ShopCategory.Ram, ComputerPart.MemoryLeft, "金士顿-FURY Beast-DDR4-3600-32GB", "Kingston KF436C18BB/32",
-        "台式机 DIMM · 单条", 429, memory(32, 3600)),
-    Gt1030(ShopCategory.Graphics, ComputerPart.GraphicsCard, "微星-NVIDIA-GT 1030-2GB", "MSI GT 1030 2G LP OC",
-        "PCIe 3.0 ×4", 329, graphicsMemory(1, 2), graphics = GraphicsModel(30, 0, "GDDR5", fans = 1)),
-    Gtx1660(ShopCategory.Graphics, ComputerPart.GraphicsCard, "七彩虹-NVIDIA-GTX 1660 SUPER-6GB", "七彩虹 战斧 GTX 1660 SUPER",
-        "PCIe 3.0 ×16", 699, graphicsMemory(2, 6), graphics = GraphicsModel(125, 8, "GDDR6")),
+    HynixDdr4_16G_3600(ShopCategory.Ram, ComputerPart.MemoryLeft, "SK Hynix-DDR4-3600-16GB", "SK Hynix DDR4-3600 16GB",
+        "台式机 DIMM · 单条", 249, memory(16, 3600)),
+    HynixDdr5_16G_6000(ShopCategory.Ram, ComputerPart.MemoryLeft, "SK Hynix-DDR5-6000-16GB", "SK Hynix DDR5-6000 16GB",
+        "台式机 DIMM · 单条 · A-Die", 389, memory(16, 6000)),
+    HynixDdr5_32G_6400(ShopCategory.Ram, ComputerPart.MemoryLeft, "SK Hynix-DDR5-6400-32GB", "SK Hynix DDR5-6400 32GB",
+        "台式机 DIMM · 单条 · A-Die", 749, memory(32, 6400)),
+    HynixDdr5_32G_7200(ShopCategory.Ram, ComputerPart.MemoryLeft, "SK Hynix-DDR5-7200-32GB", "SK Hynix DDR5-7200 32GB",
+        "台式机 DIMM · 单条 · A-Die", 899, memory(32, 7200)),
+    VengeanceRgbWhite(ShopCategory.Ram, ComputerPart.MemoryLeft, "海盗船-DDR5-6000-16GB-白色", "Corsair Vengeance RGB White",
+        "台式机 DIMM · 单条", 399, memory(16, 6000)),
+    Rtx3060(ShopCategory.Graphics, ComputerPart.GraphicsCard, "微星-NVIDIA-RTX 3060-12GB", "MSI RTX 3060 VENTUS 2X",
+        "PCIe 4.0 ×16", 1999, graphicsMemory(2, 12), graphics = GraphicsModel(170, 8, "GDDR6", fans = 2)),
+    Rtx4060(ShopCategory.Graphics, ComputerPart.GraphicsCard, "微星-NVIDIA-RTX 4060-8GB", "MSI RTX 4060 VENTUS 2X",
+        "PCIe 4.0 ×8", 2299, graphicsMemory(3, 8), graphics = GraphicsModel(115, 8, "GDDR6", fans = 2)),
+    Rtx4070Super(ShopCategory.Graphics, ComputerPart.GraphicsCard, "华硕-NVIDIA-RTX 4070 SUPER-12GB", "ASUS DUAL RTX 4070 SUPER",
+        "PCIe 4.0 ×16", 4699, graphicsMemory(5, 12), graphics = GraphicsModel(220, 8, "GDDR6X", fans = 2)),
+    RogRtx4070TiWhite(ShopCategory.Graphics, ComputerPart.GraphicsCard, "华硕-NVIDIA-RTX 4070 Ti-12GB-白色", "ROG STRIX RTX 4070 Ti White",
+        "PCIe 4.0 ×16", 5999, graphicsMemory(6, 12), graphics = GraphicsModel(285, 8, "GDDR6X", fans = 3)),
+    Rtx5080(ShopCategory.Graphics, ComputerPart.GraphicsCard, "NVIDIA-RTX 5080 FE-16GB", "NVIDIA RTX 5080 FE",
+        "PCIe 5.0 ×16", 8299, graphicsMemory(7, 16), graphics = GraphicsModel(360, 8, "GDDR7", fans = 2)),
+    Rtx5090(ShopCategory.Graphics, ComputerPart.GraphicsCard, "NVIDIA-RTX 5090 FE-32GB", "NVIDIA RTX 5090 FE",
+        "PCIe 5.0 ×16", 16499, graphicsMemory(8, 32), graphics = GraphicsModel(575, 8, "GDDR7", fans = 2)),
     Rx6600(ShopCategory.Graphics, ComputerPart.GraphicsCard, "蓝宝石-AMD-RX 6600-8GB", "Sapphire PULSE RX 6600",
-        "PCIe 4.0 ×8", 1099, graphicsMemory(3, 8), graphics = GraphicsModel(140, 8, "GDDR6")),
-    Rtx3060(ShopCategory.Graphics, ComputerPart.GraphicsCard, "微星-NVIDIA-RTX 3060-12GB", "MSI RTX 3060 VENTUS 2X 12G OC",
-        "PCIe 4.0 ×16", 1399, graphicsMemory(4, 12), graphics = GraphicsModel(170, 8, "GDDR6")),
-    Rtx4060(ShopCategory.Graphics, ComputerPart.GraphicsCard, "微星-NVIDIA-RTX 4060-8GB", "MSI RTX 4060 VENTUS 2X BLACK 8G OC",
-        "PCIe 4.0 ×8", 1899, graphicsMemory(5, 8), graphics = GraphicsModel(115, 8, "GDDR6")),
-    Rtx4070(ShopCategory.Graphics, ComputerPart.GraphicsCard, "微星-NVIDIA-RTX 4070-12GB", "MSI RTX 4070 VENTUS 2X 12G OC",
-        "PCIe 4.0 ×16", 3299, graphicsMemory(6, 12), graphics = GraphicsModel(200, 8, "GDDR6X")),
-    Cx450(ShopCategory.Power, ComputerPart.PowerSupply, "海盗船-ATX-CX450", "Corsair CX450",
-        "80 PLUS 铜牌 · 非模组", 239, supply(450)),
-    Psu550(ShopCategory.Power, ComputerPart.PowerSupply, "航嘉-ATX-550W", "航嘉 ATX 550 W",
-        "非模组", 279, supply(550)),
-    Cx650(ShopCategory.Power, ComputerPart.PowerSupply, "海盗船-ATX-CX650", "Corsair CX650",
-        "80 PLUS 铜牌 · 非模组", 369, supply(650)),
-    Rm750x(ShopCategory.Power, ComputerPart.PowerSupply, "海盗船-ATX-RM750x", "Corsair RM750x",
-        "80 PLUS 金牌 · 全模组", 649, supply(750)),
-    Rm850x(ShopCategory.Power, ComputerPart.PowerSupply, "海盗船-ATX-RM850x", "Corsair RM850x",
-        "80 PLUS 金牌 · 全模组", 759, supply(850)),
-    Focus1000(ShopCategory.Power, ComputerPart.PowerSupply, "海韵-ATX-FOCUS GX-1000", "Seasonic FOCUS GX-1000",
-        "80 PLUS 金牌 · 全模组", 999, supply(1000)),
-    Hdd1T(ShopCategory.Drives, ComputerPart.HardDrive, "希捷-HDD-1TB-酷鱼", "Seagate BarraCuda ST1000DM010",
-        "7200 RPM", 219, disk(1, 1000), drive = DriveModel(DriveInterface.SataHdd, 210)),
-    Nv2_250(ShopCategory.Drives, ComputerPart.SolidStateDrive, "金士顿-NVMe SSD-250GB-NV2", "Kingston NV2",
-        "PCIe 4.0 ×4", 169, disk(3, 250), drive = DriveModel(DriveInterface.Nvme, 3000)),
-    Sa510_500(ShopCategory.Drives, ComputerPart.HardDrive, "西部数据-SATA SSD-500GB-蓝盘 SA510", "WD Blue SA510",
-        "", 249, disk(2, 500), drive = DriveModel(DriveInterface.SataSsd, 560)),
-    Nvme512(ShopCategory.Drives, ComputerPart.SolidStateDrive, "金士顿-NVMe SSD-512GB-KC3000", "Kingston KC3000",
-        "PCIe 4.0 ×4", 299, disk(4, 512), drive = DriveModel(DriveInterface.Nvme, 7000)),
-    IronWolf2T(ShopCategory.Drives, ComputerPart.HardDrive, "希捷-HDD-2TB-酷狼", "Seagate IronWolf ST2000VN004",
-        "5900 RPM", 439, disk(1, 2000), drive = DriveModel(DriveInterface.SataHdd, 180)),
-    Kc3000_1T(ShopCategory.Drives, ComputerPart.SolidStateDrive, "金士顿-NVMe SSD-1TB-KC3000", "Kingston KC3000",
-        "PCIe 4.0 ×4", 479, disk(4, 1024), drive = DriveModel(DriveInterface.Nvme, 7000)),
-    BlueHdd4T(ShopCategory.Drives, ComputerPart.HardDrive, "西部数据-HDD-4TB-蓝盘", "WD Blue WD40EZAX",
-        "5400 RPM", 599, disk(1, 4000), drive = DriveModel(DriveInterface.SataHdd, 185)),
-    Pro990_2T(ShopCategory.Drives, ComputerPart.SolidStateDrive, "三星-NVMe SSD-2TB-990 PRO", "Samsung 990 PRO",
-        "PCIe 4.0 ×4", 999, disk(5, 2000), drive = DriveModel(DriveInterface.Nvme, 7450)),
-    VideoLead(ShopCategory.Cables, ComputerPart.GraphicsCable, "通用-显卡供电线-PCIe", "显卡供电线", "PCIe · 6+2 针", 19),
-    DriveLead(ShopCategory.Cables, ComputerPart.DriveCable, "通用-硬盘连接线-SATA", "硬盘连接线", "SATA 硬盘线组", 15),
-    BoardLead(ShopCategory.Cables, ComputerPart.MotherboardCable, "通用-主板供电线-ATX", "主板供电线", "ATX · 24 针", 25);
+        "PCIe 4.0 ×8", 1399, graphicsMemory(2, 8), graphics = GraphicsModel(132, 8, "GDDR6", fans = 2)),
+    Rx7600(ShopCategory.Graphics, ComputerPart.GraphicsCard, "蓝宝石-AMD-RX 7600-8GB", "Sapphire PULSE RX 7600",
+        "PCIe 4.0 ×8", 1899, graphicsMemory(3, 8), graphics = GraphicsModel(165, 8, "GDDR6", fans = 2)),
+    Rx7700Xt(ShopCategory.Graphics, ComputerPart.GraphicsCard, "蓝宝石-AMD-RX 7700 XT-12GB-白色", "Sapphire PURE RX 7700 XT",
+        "PCIe 4.0 ×16", 3199, graphicsMemory(4, 12), graphics = GraphicsModel(245, 8, "GDDR6", fans = 3)),
+    Rx7800Xt(ShopCategory.Graphics, ComputerPart.GraphicsCard, "蓝宝石-AMD-RX 7800 XT-16GB", "Sapphire NITRO+ RX 7800 XT",
+        "PCIe 4.0 ×16", 3799, graphicsMemory(5, 16), graphics = GraphicsModel(263, 8, "GDDR6", fans = 3)),
+    Rx9070Xt(ShopCategory.Graphics, ComputerPart.GraphicsCard, "AMD-Radeon-RX 9070 XT-16GB", "AMD Radeon RX 9070 XT",
+        "PCIe 5.0 ×16", 4999, graphicsMemory(6, 16), graphics = GraphicsModel(304, 8, "GDDR6", fans = 3)),
+    Rx7900Xtx(ShopCategory.Graphics, ComputerPart.GraphicsCard, "蓝宝石-AMD-RX 7900 XTX-24GB", "Sapphire NITRO+ RX 7900 XTX",
+        "PCIe 4.0 ×16", 6999, graphicsMemory(7, 24), graphics = GraphicsModel(355, 8, "GDDR6", fans = 3)),
+    Psu500Bronze(ShopCategory.Power, ComputerPart.PowerSupply, "长城-ATX-HOPE 500W-黑色", "Great Wall HOPE 500W",
+        "80 PLUS 铜牌 · 非模组", 229, supply(500)),
+    Psu650Gold(ShopCategory.Power, ComputerPart.PowerSupply, "海韵-ATX-CORE GX-650-黑色", "Seasonic CORE GX-650",
+        "80 PLUS 金牌 · 全模组", 459, supply(650)),
+    Psu750Gold(ShopCategory.Power, ComputerPart.PowerSupply, "微星-ATX-MAG A750GL-黑色", "MSI MAG A750GL",
+        "80 PLUS 金牌 · 全模组", 599, supply(750)),
+    Focus850White(ShopCategory.Power, ComputerPart.PowerSupply, "海韵-ATX-FOCUS GX-850-白色", "Seasonic FOCUS GX-850 White",
+        "80 PLUS 金牌 · 全模组", 899, supply(850)),
+    Psu1200Plat(ShopCategory.Power, ComputerPart.PowerSupply, "海盗船-ATX-HX1200i-黑色", "Corsair HX1200i",
+        "80 PLUS 白金 · 全模组", 1699, supply(1200)),
+    Psu2200Plat(ShopCategory.Power, ComputerPart.PowerSupply, "海韵-ATX-PRIME PX-2200-黑金色", "Seasonic PRIME PX-2200",
+        "80 PLUS 白金 · 全模组", 3499, supply(2200)),
+    Samsung990Evo_1T(ShopCategory.Drives, ComputerPart.SolidStateDrive, "三星-NVMe SSD-1TB-990 EVO", "Samsung 990 EVO 1TB",
+        "PCIe 4.0 ×4", 549, disk(4, 1000), drive = DriveModel(DriveInterface.Nvme, 5000)),
+    Pro990_2T(ShopCategory.Drives, ComputerPart.SolidStateDrive, "三星-NVMe SSD-2TB-990 PRO", "Samsung 990 PRO 2TB",
+        "PCIe 4.0 ×4", 1199, disk(5, 2000), drive = DriveModel(DriveInterface.Nvme, 7450)),
+    Pro990_4T(ShopCategory.Drives, ComputerPart.SolidStateDrive, "三星-NVMe SSD-4TB-990 PRO", "Samsung 990 PRO 4TB",
+        "PCIe 4.0 ×4", 2299, disk(5, 4000), drive = DriveModel(DriveInterface.Nvme, 7450)),
+    Samsung870Evo_500G(ShopCategory.Drives, ComputerPart.HardDrive, "三星-SATA SSD-500GB-870 EVO", "Samsung 870 EVO 500GB",
+        "SATA 3.0", 329, disk(3, 500), drive = DriveModel(DriveInterface.SataSsd, 560)),
+    Samsung870Evo_1T(ShopCategory.Drives, ComputerPart.HardDrive, "三星-SATA SSD-1TB-870 EVO", "Samsung 870 EVO 1TB",
+        "SATA 3.0", 569, disk(3, 1000), drive = DriveModel(DriveInterface.SataSsd, 560)),
+    Samsung870Qvo_2T(ShopCategory.Drives, ComputerPart.HardDrive, "三星-SATA SSD-2TB-870 QVO", "Samsung 870 QVO 2TB",
+        "SATA 3.0", 949, disk(3, 2000), drive = DriveModel(DriveInterface.SataSsd, 560)),
+    WdSn580_1T(ShopCategory.Drives, ComputerPart.SolidStateDrive, "西数-NVMe SSD-1TB-SN580", "WD Blue SN580 1TB",
+        "PCIe 4.0 ×4", 439, disk(4, 1000), drive = DriveModel(DriveInterface.Nvme, 4150)),
+    WdSn770_1T(ShopCategory.Drives, ComputerPart.SolidStateDrive, "西数-NVMe SSD-1TB-SN770", "WD_BLACK SN770 1TB",
+        "PCIe 4.0 ×4", 519, disk(4, 1000), drive = DriveModel(DriveInterface.Nvme, 5150)),
+    WdSn850x_2T(ShopCategory.Drives, ComputerPart.SolidStateDrive, "西数-NVMe SSD-2TB-SN850X", "WD_BLACK SN850X 2TB",
+        "PCIe 4.0 ×4", 1099, disk(5, 2000), drive = DriveModel(DriveInterface.Nvme, 7300)),
+    WdBlueSa510_1T(ShopCategory.Drives, ComputerPart.HardDrive, "西数-SATA SSD-1TB-SA510", "WD Blue SA510 1TB",
+        "SATA 3.0", 469, disk(3, 1000), drive = DriveModel(DriveInterface.SataSsd, 560)),
+    WdBlueHdd_2T(ShopCategory.Drives, ComputerPart.HardDrive, "西数-SATA HDD-2TB-蓝盘", "WD Blue 2TB HDD",
+        "SATA 3.0 · 7200 RPM", 399, disk(1, 2000), drive = DriveModel(DriveInterface.SataHdd, 215)),
+    WdBlackHdd_4T(ShopCategory.Drives, ComputerPart.HardDrive, "西数-SATA HDD-4TB-黑盘", "WD_BLACK 4TB HDD",
+        "SATA 3.0 · 7200 RPM", 999, disk(2, 4000), drive = DriveModel(DriveInterface.SataHdd, 250)),
+    BoardLead(ShopCategory.Cables, ComputerPart.MotherboardCable, "通用-主板供电线-白色", "主板供电线", "ATX · 24 针 · 白色", 49),
+    BoardLeadBlack(ShopCategory.Cables, ComputerPart.MotherboardCable, "通用-主板供电线-黑色", "主板供电线", "ATX · 24 针 · 黑色", 49, isBlackCable = true),
+    VideoLead(ShopCategory.Cables, ComputerPart.GraphicsCable, "通用-显卡供电线-白色", "显卡供电线", "PCIe · 8 针 · 白色", 39),
+    VideoLeadBlack(ShopCategory.Cables, ComputerPart.GraphicsCable, "通用-显卡供电线-黑色", "显卡供电线", "PCIe · 8 针 · 黑色", 39, isBlackCable = true),
+    DriveLead(ShopCategory.Cables, ComputerPart.DriveCable, "通用-SATA 硬盘线-白色", "硬盘连接线", "SATA 3.0 · 白色", 29),
+    DriveLeadBlack(ShopCategory.Cables, ComputerPart.DriveCable, "通用-SATA 硬盘线-黑色", "硬盘连接线", "SATA 3.0 · 黑色", 29, isBlackCable = true);
 
     val shopName: String get() = "${category.label}-$shopDescription"
 
@@ -119,8 +298,9 @@ internal enum class Product(
             }
             graphics?.let {
                 val connector = if (it.powerPins == 0) "插槽供电" else "${it.powerPins} 针供电"
-                return "${spec.capacityGb} GB ${it.memoryType} · $notes · ${it.boardWatts} W · $connector"
+                return "${spec.capacityGb} GB ${it.memoryType} · $notes · $connector"
             }
+            if (category == ShopCategory.Cooling && coolerWatts > 0) return "$notes · 压制 $coolerWatts W"
             if (category == ShopCategory.Power) return "${spec.powerWatts} W · $notes"
             return notes
         }
@@ -158,10 +338,28 @@ internal data class InventoryItem(
             }
             "$kind $capacityLabel"
         }
-        in ComputerPart.graphicsSlots -> part.product?.shopDescription?.substringAfter('-')?.substringAfter('-')
-            ?.substringBeforeLast('-') ?: type.label
+        in ComputerPart.graphicsSlots -> {
+            val desc = part.product?.shopDescription
+            when {
+                desc == null -> type.label
+                desc.startsWith("NVIDIA-") -> desc.substringAfter("NVIDIA-").substringBeforeLast('-')
+                else -> desc.substringAfter('-').substringAfter('-').substringBeforeLast('-')
+            }
+        }
+        ComputerPart.Processor -> part.product?.model?.removePrefix("Intel Core ")?.removePrefix("AMD Ryzen ")?.let {
+            if (part.product.model.startsWith("AMD")) "R$it" else it
+        } ?: type.label
         ComputerPart.PowerSupply -> "电源 ${part.specification.powerWatts}W"
-        ComputerPart.Chassis, ComputerPart.Motherboard -> part.product?.model ?: type.label
+        ComputerPart.Cooler -> part.product?.let { "散热 ${it.coolerWatts}W" } ?: type.label
+        ComputerPart.MotherboardCable -> if (part.product?.isBlackCable == true) "主板线 · 黑" else "主板线 · 白"
+        in ComputerPart.graphicsLeads -> if (part.product?.isBlackCable == true) "显卡线 · 黑" else "显卡线 · 白"
+        ComputerPart.DriveCable -> if (part.product?.isBlackCable == true) "硬盘线 · 黑" else "硬盘线 · 白"
+        ComputerPart.Chassis -> {
+            val base = part.product?.model ?: type.label
+            val owner = storedComputer?.ownerCustomerName
+            if (owner != null) "${owner}的 $base" else base
+        }
+        ComputerPart.Motherboard -> part.product?.model ?: type.label
         ComputerPart.SidePanel -> part.product?.model?.let { "$it 侧板" } ?: type.label
         else -> type.label
     }
@@ -171,7 +369,7 @@ internal fun graphicsMemoryGb(part: HardwarePart): Int =
     part.specification.capacityGb.takeIf { it > 0 } ?: part.product?.spec?.capacityGb ?: 0
 
 internal fun List<HardwarePart>.effectiveMemoryRate(): Int =
-    minOfOrNull { it.specification.memoryRateMt }?.coerceIn(0, 3200) ?: 0
+    minOfOrNull { it.specification.memoryRateMt }?.coerceIn(0, 8000) ?: 0
 
 internal fun RepairSession.hardwareReport(): List<Pair<String, String>> = buildList {
     fun model(slot: ComputerPart) = detectedPart(slot)?.let { it.product?.model ?: slot.label }
@@ -181,7 +379,8 @@ internal fun RepairSession.hardwareReport(): List<Pair<String, String>> = buildL
     if (modules.isNotEmpty()) {
         val capacity = modules.sumOf { it.specification.capacityGb }
         val speed = modules.effectiveMemoryRate()
-        add("物理内存" to "${capacity} GB DDR4 · ${speed} MT/s · 已用插槽 ${modules.size}/${boardLayout.dimms}")
+        val generation = if (speed >= 4800) "DDR5" else "DDR4"
+        add("物理内存" to "${capacity} GB $generation · ${speed} MT/s · 已用插槽 ${modules.size}/${boardLayout.dimms}")
     }
     for ((index, slot) in ComputerPart.graphicsSlots.withIndex()) {
         val part = detectedPart(slot)?.takeIf { graphicsPowered(index) } ?: continue

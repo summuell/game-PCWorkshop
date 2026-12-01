@@ -1,11 +1,14 @@
 package com.gamedraft.preview
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.rememberScrollState
@@ -55,6 +58,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -81,19 +88,27 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gamedraft.preview.resources.Res
 import com.gamedraft.preview.resources.screen_labels
-import com.gamedraft.preview.resources.workbench_clean
+import com.gamedraft.preview.resources.start_bg
 import org.jetbrains.compose.resources.Font
 import org.jetbrains.compose.resources.imageResource
 import kotlin.math.abs
 
-internal val Background = Color(0xFF10171F)
-internal val Panel = Color(0xFF1C2832)
-internal val SlotBackground = Color(0xFF141D25)
-internal val Border = Color(0xFF455764)
-internal val TextColor = Color(0xFFF3EAE0)
-internal val MutedText = Color(0xFFB7C3CA)
-internal val Amber = Color(0xFFFFBC70)
-private val DarkInk = Color(0xFF302012)
+internal val Background = Color(0xFF0C1219)
+internal val Panel = Color(0xFF16202B)
+internal val PanelElevated = Color(0xFF1E2C3B)
+internal val SlotBackground = Color(0xFF101822)
+internal val Border = Color(0xFF2D4154)
+internal val BorderHighlight = Color(0xFF4A6884)
+internal val TextColor = Color(0xFFF3F6FA)
+internal val MutedText = Color(0xFF9CB0C4)
+internal val Amber = Color(0xFFFFBC6B)
+internal val AccentCyan = Color(0xFF66E0F5)
+internal val AccentGreen = Color(0xFF5EE0A0)
+internal val DangerRed = Color(0xFFFF7A70)
+internal val DarkInk = Color(0xFF18120B)
+internal val CardShape = RoundedCornerShape(8.dp)
+internal val SmallShape = RoundedCornerShape(6.dp)
+internal val PillShape = RoundedCornerShape(10.dp)
 private val GameFont = staticCompositionLocalOf<FontFamily> { FontFamily.SansSerif }
 
 private val SessionSaver = listSaver<RepairSession, String>(
@@ -117,6 +132,12 @@ private val ToolGap = 8.dp
 private val RailPadding = 8.dp
 private val TabletButtonWidth = 42.dp
 private enum class BenchTool { Driver, Paste }
+private enum class ScrewdriverMode { Install, Remove }
+internal enum class WorkshopStation(val label: String) {
+    Workbench("工作台"),
+    Monitor("开机检测"),
+    Maintenance("维修台"),
+}
 
 @Composable
 internal fun WorkshopGame(
@@ -130,7 +151,7 @@ internal fun WorkshopGame(
     var exited by rememberSaveable { mutableStateOf(false) }
     var loadGeneration by remember { mutableStateOf(0) }
     val focus = remember { FocusRequester() }
-    registerBackHandler(!exited) { menuOpen = !menuOpen }
+    registerBackHandler(started && !exited) { menuOpen = !menuOpen }
     var tabletOpen by rememberSaveable { mutableStateOf(false) }
     var tabletPage by rememberSaveable { mutableStateOf(TabletPage.Shop) }
     val sessionState = rememberSaveable(stateSaver = SessionSaver) { mutableStateOf(RepairSession()) }
@@ -144,7 +165,7 @@ internal fun WorkshopGame(
             LandscapeSurface {
                 LaunchedEffect(exited, menuOpen) { focus.requestFocus() }
                 Box(Modifier.fillMaxSize().onPreviewKeyEvent { event ->
-                    if (event.key != Key.Escape || exited) return@onPreviewKeyEvent false
+                    if (event.key != Key.Escape || exited || !started) return@onPreviewKeyEvent false
                     if (event.type == KeyEventType.KeyUp) menuOpen = !menuOpen
                     true
                 }.focusRequester(focus).focusable()) {
@@ -155,8 +176,17 @@ internal fun WorkshopGame(
                             GameButton("重新进入", { exited = false })
                         }
                     } else {
-                        if (started) key(loadGeneration) { WorkbenchScreen(sessionState, menuOpen, tabletOpen) }
-                        else StartScreen(onStart = {
+                        if (started) key(loadGeneration) {
+                            WorkbenchScreen(
+                                sessionState = sessionState,
+                                paused = menuOpen,
+                                tabletOpen = tabletOpen,
+                                onOpenTablet = {
+                                    menuOpen = false
+                                    tabletOpen = true
+                                },
+                            )
+                        } else StartScreen(onStart = {
                             onStartGame()
                             started = true
                         })
@@ -169,7 +199,7 @@ internal fun WorkshopGame(
                                     onClose = { tabletOpen = false })
                             }
                         }
-                        FloatingMenuButton { menuOpen = true }
+                        if (started) FloatingMenuButton { menuOpen = true }
                         if (menuOpen) GameMenu(storage, sessionState.value, onClose = { menuOpen = false }, onHome = {
                             tabletOpen = false
                             started = false
@@ -188,16 +218,6 @@ internal fun WorkshopGame(
                             exited = true
                             onExitGame()
                         })
-                        if (!tabletOpen || menuOpen) {
-                            Box(Modifier.align(Alignment.TopEnd)
-                                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End))
-                                .padding(end = RailPadding, top = RailPadding)
-                                .size(TabletButtonWidth).background(SlotBackground).border(1.dp, Border)
-                                .semantics { contentDescription = "平板电脑" }.clickable(role = Role.Button) {
-                                    menuOpen = false
-                                    tabletOpen = true
-                                }, contentAlignment = Alignment.Center) { TabletThumbnail(Modifier.size(27.dp)) }
-                        }
                     }
                 }
             }
@@ -225,7 +245,7 @@ private fun LandscapeSurface(content: @Composable () -> Unit) {
 private fun StartScreen(onStart: () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         Image(
-            imageResource(Res.drawable.workbench_clean),
+            imageResource(Res.drawable.start_bg),
             contentDescription = null,
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop,
@@ -234,39 +254,78 @@ private fun StartScreen(onStart: () -> Unit) {
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
-                    0f to Color.Transparent,
-                    0.47f to Color.Transparent,
-                    0.79f to Background.copy(alpha = 0.88f),
-                    1f to Background,
+                    0f to Background.copy(alpha = 0.08f),
+                    0.55f to Background.copy(alpha = 0.22f),
+                    0.82f to Background.copy(alpha = 0.72f),
+                    1f to Background.copy(alpha = 0.92f),
                 ),
             ),
         )
-        Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+        Row(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .widthIn(max = 500.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 16.dp)
+                .clip(PillShape)
+                .background(Panel.copy(alpha = 0.86f))
+                .border(1.dp, AccentCyan.copy(alpha = 0.45f), PillShape)
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            GameText("电脑维修", fontSize = 38, modifier = Modifier.semantics { heading() })
-            GameButton("开始游戏", onStart, Modifier.fillMaxWidth(), primary = true)
+            Row(
+                Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(Modifier.width(5.dp).height(36.dp).clip(SmallShape).background(
+                    Brush.verticalGradient(listOf(AccentCyan, Amber)),
+                ))
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    GameText("电脑维修", fontSize = 28, modifier = Modifier.semantics { heading() })
+                    GameText("PC WORKSHOP", fontSize = 11, color = AccentCyan)
+                }
+            }
+            GameButton("开始游戏", onStart, Modifier.widthIn(min = 144.dp), primary = true)
         }
     }
 }
 
 @Composable
-private fun WorkbenchScreen(sessionState: androidx.compose.runtime.MutableState<RepairSession>, paused: Boolean, tabletOpen: Boolean) {
+private fun WorkbenchScreen(
+    sessionState: androidx.compose.runtime.MutableState<RepairSession>,
+    paused: Boolean,
+    tabletOpen: Boolean,
+    onOpenTablet: () -> Unit,
+) {
     val artwork = loadWorkbenchArtwork()
     var session by sessionState
-    var monitorOpen by remember { mutableStateOf(false) }
+    var station by remember { mutableStateOf(WorkshopStation.Workbench) }
     // Inventory cells survive tablet/menu transitions and can retain their press callback.
-    val acceptsWorkbenchInput by rememberUpdatedState(!paused && !tabletOpen && !monitorOpen)
-    val power = remember(session.assembly, session.parts[ComputerPart.Processor]?.hasPaste) { ComputerPower() }
+    val acceptsWorkbenchInput by rememberUpdatedState(!paused && !tabletOpen && station == WorkshopStation.Workbench)
+    val power = remember(session.activeBenchIndex, session.assembly, session.parts[ComputerPart.Processor]?.hasPaste) { ComputerPower() }
     RunComputer(power, session, paused, onInstall = { disk -> session = session.finishInstallation(disk) })
+    var benchMenuOpen by remember { mutableStateOf(false) }
     var selectedName by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedItemId by rememberSaveable { mutableStateOf<Int?>(null) }
     var tool by rememberSaveable { mutableStateOf<BenchTool?>(null) }
+    var driverMode by rememberSaveable { mutableStateOf(ScrewdriverMode.Install) }
+    LaunchedEffect(session.pasteUsesRemaining) {
+        if (session.pasteUsesRemaining <= 0 && tool == BenchTool.Paste) tool = null
+    }
     val screwdriverSelected = tool == BenchTool.Driver
+    val driverAction = when {
+        !screwdriverSelected -> null
+        driverMode == ScrewdriverMode.Install -> ScrewAction.Tighten
+        else -> ScrewAction.Loosen
+    }
+    val currentTool by rememberUpdatedState(tool)
+    val currentDriverMode by rememberUpdatedState(driverMode)
+    val currentSession by rememberUpdatedState(session)
     var press by remember { mutableStateOf<WorkbenchPress?>(null) }
     val contactPoints = remember { mutableMapOf<PointerId, Offset>() }
-    LaunchedEffect(monitorOpen, tabletOpen, paused) { press = null }
+    LaunchedEffect(station, tabletOpen, paused) { press = null }
     var draggedPart by remember { mutableStateOf<InventoryDrag?>(null) }
     var inventoryContact by remember { mutableStateOf<InventoryContact?>(null) }
     var workbench by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -288,8 +347,15 @@ private fun WorkbenchScreen(sessionState: androidx.compose.runtime.MutableState<
 
     fun canHold(target: WorkbenchHold): Boolean {
         if (!acceptsWorkbenchInput) return false
-        val screw = target.screw ?: return session.assembly.canRemove(target.part)
-        return screwdriverSelected && session.assembly.screwAction(target.part, screw.index) == screw.action
+        val isDriverActive = currentTool == BenchTool.Driver
+        val mode = currentDriverMode
+        val assemblyNow = currentSession.assembly
+        val screw = target.screw
+        if (screw == null) {
+            return isDriverActive && mode == ScrewdriverMode.Remove && assemblyNow.canRemove(target.part)
+        }
+        val activeAction = if (mode == ScrewdriverMode.Install) ScrewAction.Tighten else ScrewAction.Loosen
+        return isDriverActive && activeAction == screw.action && assemblyNow.screwAction(target.part, screw.index) == screw.action
     }
 
     fun beginHold(target: WorkbenchHold, id: PointerId): WorkbenchPress? {
@@ -339,9 +405,16 @@ private fun WorkbenchScreen(sessionState: androidx.compose.runtime.MutableState<
         selectedName = slot.name.takeIf { slot.screws.isNotEmpty() }
     }
 
-    if (monitorOpen) {
-        StartupMonitor(power, session, paused || tabletOpen, onClose = { monitorOpen = false })
-        return
+    when (station) {
+        WorkshopStation.Monitor -> {
+            StartupMonitor(power, session, paused || tabletOpen, station, { station = it }, onOpenTablet)
+            return
+        }
+        WorkshopStation.Maintenance -> {
+            PartMaintenanceScreen(sessionState, artwork, station, { station = it }, onOpenTablet)
+            return
+        }
+        WorkshopStation.Workbench -> Unit
     }
 
     Box(
@@ -395,8 +468,13 @@ private fun WorkbenchScreen(sessionState: androidx.compose.runtime.MutableState<
         Row(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxSize().onGloballyPositioned { mat = it }) {
                 if (artwork.ready) WorkbenchScene(artwork, assembly, session.parts, BoardGeometry[session.boardLayout], selection, placementSlots,
-                    screwdriverSelected, tool == BenchTool.Paste, session.parts[ComputerPart.Processor]?.hasPaste == true,
-                    { session = session.applyPasteToMountedCpu() }, hoveredSlot, ::selectPart, ::beginHold, ::endHold, ::performHold,
+                    driverAction, session.screwdriver.holdMillis, tool == BenchTool.Paste && session.pasteUsesRemaining > 0,
+                    session.parts[ComputerPart.Processor]?.hasPaste == true,
+                    { session = session.usePasteOnMountedCpu() }, hoveredSlot,
+                    { part -> selectPart(part) },
+                    { target, id -> beginHold(target, id) },
+                    { gesture, finished -> endHold(gesture, finished) },
+                    { target -> performHold(target) },
                     Modifier.fillMaxSize())
                 if (hasMachine) {
                     GameButton("收纳机箱", {
@@ -405,23 +483,98 @@ private fun WorkbenchScreen(sessionState: androidx.compose.runtime.MutableState<
                         selectedItemId = null
                     }, Modifier.align(Alignment.BottomStart).padding(8.dp),
                         enabled = !paused && !tabletOpen && press == null && draggedPart == null)
+                } else if (session.canClearCurrentBench) {
+                    GameButton("清空台面", {
+                        session = session.clearCurrentBench()
+                        selectedName = null
+                        selectedItemId = null
+                    }, Modifier.align(Alignment.BottomStart).padding(8.dp),
+                        enabled = !paused && !tabletOpen && press == null && draggedPart == null)
                 }
+                BenchSelectorDropdown(
+                    benches = session.allBenches(),
+                    activeIndex = session.activeBenchIndex,
+                    expanded = benchMenuOpen,
+                    onToggle = { benchMenuOpen = !benchMenuOpen },
+                    onSelect = { idx ->
+                        benchMenuOpen = false
+                        session = session.selectBench(idx)
+                        selectedName = null
+                        selectedItemId = null
+                        press = null
+                    },
+                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+                )
             }
-            WorkshopControlRail("开机检测", { monitorOpen = true }) {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(ToolGap)) {
-                    ToolSlot("螺丝刀", { tool = if (screwdriverSelected) null else BenchTool.Driver }, hasMachine, screwdriverSelected) {
-                        ScrewdriverThumbnail(artwork, Modifier.size(38.dp))
+            WorkshopControlRail(station, { station = it }, onOpenTablet) {
+                Row(
+                    Modifier.fillMaxWidth().height(38.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    val driverBg = if (driverMode == ScrewdriverMode.Install) {
+                        Brush.verticalGradient(listOf(Color(0xFF1D4E39), Color(0xFF123022)))
+                    } else {
+                        Brush.verticalGradient(listOf(Color(0xFF5A2026), Color(0xFF361317)))
                     }
-                    ToolSlot("硅脂", { tool = if (tool == BenchTool.Paste) null else BenchTool.Paste },
-                        hasMachine || session.inventory.any { it.type == ComputerPart.Processor }, tool == BenchTool.Paste) {
-                        PasteThumbnail(Modifier.size(34.dp))
+                    ToolSlot(
+                        label = session.screwdriver.label,
+                        onClick = { tool = if (screwdriverSelected) null else BenchTool.Driver },
+                        enabled = hasMachine,
+                        active = screwdriverSelected,
+                        backgroundBrush = driverBg,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    ) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            ScrewdriverTierThumbnail(session.screwdriver, artwork, Modifier.size(26.dp))
+                            GameText(
+                                "L${session.screwdriver.level}",
+                                fontSize = 8,
+                                color = if (session.screwdriver.level >= 3) Amber else AccentCyan,
+                                modifier = Modifier.align(Alignment.BottomEnd).padding(2.dp),
+                            )
+                        }
+                    }
+                    ScrewdriverModeToggle(
+                        mode = driverMode,
+                        onToggle = {
+                            driverMode = if (driverMode == ScrewdriverMode.Install) {
+                                ScrewdriverMode.Remove
+                            } else {
+                                ScrewdriverMode.Install
+                            }
+                        },
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    )
+                    val pasteAvailable = session.pasteUsesRemaining > 0 &&
+                        (hasMachine || session.inventory.any { it.type == ComputerPart.Processor })
+                    val pasteEmpty = session.pasteUsesRemaining <= 0
+                    ToolSlot(
+                        label = "硅脂",
+                        onClick = { tool = if (tool == BenchTool.Paste) null else BenchTool.Paste },
+                        enabled = pasteAvailable,
+                        active = tool == BenchTool.Paste && !pasteEmpty,
+                        backgroundBrush = if (pasteEmpty) {
+                            Brush.verticalGradient(listOf(Color(0xFF1C2127), Color(0xFF14181D)))
+                        } else null,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    ) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            PasteThumbnail(Modifier.size(24.dp).alpha(if (pasteEmpty) 0.35f else 1f))
+                            GameText(
+                                "${session.pasteUsesRemaining}",
+                                fontSize = 8,
+                                color = if (!pasteEmpty) AccentGreen else MutedText.copy(alpha = 0.65f),
+                                modifier = Modifier.align(Alignment.BottomEnd).padding(2.dp),
+                            )
+                        }
                     }
                 }
                 Inventory(artwork, session.inventory, selectedItemId,
                     { item ->
                         selectItem(item)
-                        if (tool == BenchTool.Paste) session = session.applyPasteToItem(item.id)
+                        if (tool == BenchTool.Paste && session.pasteUsesRemaining > 0) {
+                            session = session.usePasteOnItem(item.id)
+                        }
                     }, ::armInventoryDrag)
             }
         }
@@ -473,35 +626,198 @@ private fun HoldRing(press: WorkbenchPress, modifier: Modifier) {
 
 @Composable
 internal fun WorkshopControlRail(
-    switchLabel: String,
-    onSwitch: (() -> Unit)?,
+    activeStation: WorkshopStation,
+    onSelectStation: (WorkshopStation) -> Unit,
+    onOpenTablet: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val width = ToolSlotSize * 2 + ToolGap + RailPadding * 2
-    Column(Modifier.background(Panel).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End))
-        .width(width).fillMaxHeight().border(1.dp, Border).padding(RailPadding),
-        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth().height(TabletButtonWidth), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (onSwitch != null) {
-                Box(Modifier.weight(1f).fillMaxHeight().background(SlotBackground).border(1.dp, Border)
-                    .clickable(role = Role.Button, onClick = onSwitch), contentAlignment = Alignment.Center) {
-                    GameText(switchLabel, fontSize = 14)
+    Column(
+        Modifier
+            .background(Brush.verticalGradient(listOf(Panel, Color(0xFF111A24))))
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End))
+            .width(width)
+            .fillMaxHeight()
+            .border(1.dp, Border)
+            .padding(RailPadding),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        // Symmetrical 2x2 top navigation grid: Workbench | Tablet / Startup Monitor | Repair Bench
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(Modifier.fillMaxWidth().height(36.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                StationTab(
+                    station = WorkshopStation.Workbench,
+                    active = activeStation == WorkshopStation.Workbench,
+                    onClick = { onSelectStation(WorkshopStation.Workbench) },
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(CardShape)
+                        .background(Brush.verticalGradient(listOf(Color(0xFF1A3142), SlotBackground)))
+                        .border(1.dp, AccentCyan.copy(alpha = 0.65f), CardShape)
+                        .semantics { contentDescription = "平板电脑" }
+                        .clickable(role = Role.Button, onClick = onOpenTablet),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        TabletThumbnail(Modifier.size(14.dp))
+                        GameText("平板", fontSize = 11, color = AccentCyan)
+                    }
                 }
             }
-            Spacer(Modifier.width(TabletButtonWidth))
+            Row(Modifier.fillMaxWidth().height(36.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                StationTab(
+                    station = WorkshopStation.Monitor,
+                    active = activeStation == WorkshopStation.Monitor,
+                    onClick = { onSelectStation(WorkshopStation.Monitor) },
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+                StationTab(
+                    station = WorkshopStation.Maintenance,
+                    active = activeStation == WorkshopStation.Maintenance,
+                    onClick = { onSelectStation(WorkshopStation.Maintenance) },
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                )
+            }
         }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Border.copy(alpha = 0.65f)))
         content()
     }
 }
 
 @Composable
-private fun ToolSlot(label: String, onClick: () -> Unit, enabled: Boolean = true,
-    active: Boolean = false, icon: @Composable () -> Unit) {
-    Box(Modifier.size(ToolSlotSize).background(if (active) Color(0xFF392E22) else SlotBackground)
-        .border(if (active) 2.dp else 1.dp, if (active) Amber else Border)
-        .semantics { contentDescription = label; selected = active }
-        .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center) { icon() }
+private fun StationTab(
+    station: WorkshopStation,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier,
+) {
+    val brush = if (active) {
+        Brush.verticalGradient(listOf(Color(0xFFFFCE8A), Amber))
+    } else {
+        Brush.verticalGradient(listOf(PanelElevated, SlotBackground))
+    }
+    Box(
+        modifier
+            .clip(CardShape)
+            .background(brush)
+            .border(1.dp, if (active) Color(0xFFFFDFB0) else Border, CardShape)
+            .semantics { selected = active }
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        GameText(station.label, fontSize = 11, color = if (active) DarkInk else TextColor)
+    }
+}
+
+@Composable
+private fun ToolSlot(
+    label: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    active: Boolean = false,
+    backgroundBrush: Brush? = null,
+    modifier: Modifier = Modifier.size(ToolSlotSize),
+    icon: @Composable () -> Unit,
+) {
+    val bg = backgroundBrush ?: if (active) {
+        Brush.verticalGradient(listOf(Color(0xFF3E301F), Color(0xFF281F14)))
+    } else {
+        Brush.verticalGradient(listOf(PanelElevated, SlotBackground))
+    }
+    Box(
+        modifier
+            .clip(CardShape)
+            .background(bg)
+            .border(if (active) 2.dp else 1.dp, if (active) Amber else Border, CardShape)
+            .semantics { contentDescription = label; selected = active }
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        icon()
+        if (active) {
+            Box(
+                Modifier.align(Alignment.TopEnd).padding(3.dp).size(5.dp)
+                    .clip(CircleShape).background(Amber),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ScrewdriverModeToggle(
+    mode: ScrewdriverMode,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val progress by animateFloatAsState(
+        targetValue = if (mode == ScrewdriverMode.Install) 1f else 0f,
+        animationSpec = tween(220),
+    )
+    val trackBg = lerp(Color(0xFF47171D), Color(0xFF133F2B), progress)
+    val stripeColor = lerp(Color(0xFFFF5A52), Color(0xFF5EE0A0), progress)
+    val borderColor = lerp(DangerRed.copy(alpha = 0.8f), AccentGreen.copy(alpha = 0.8f), progress)
+    Box(
+        modifier
+            .clip(CardShape)
+            .background(trackBg)
+            .border(1.5.dp, borderColor, CardShape)
+            .semantics {
+                contentDescription = if (mode == ScrewdriverMode.Install) "装模式" else "拆模式"
+            }
+            .clickable(role = Role.Button, onClick = onToggle),
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val pad = 3.dp.toPx()
+            val thumbW = (size.width * 0.30f).coerceAtLeast(8.dp.toPx())
+            val thumbH = size.height - pad * 2f
+            val travel = (size.width - pad * 2f - thumbW).coerceAtLeast(0f)
+            val thumbX = pad + travel * progress
+
+            // Diagonal stripes inside the exposed track area (matches user's Fig. 2 sketch)
+            clipRect(pad, pad, size.width - pad, size.height - pad) {
+                val stroke = 2.6.dp.toPx()
+                val step = 7.dp.toPx()
+                var x = -size.height
+                while (x < size.width + size.height) {
+                    drawLine(
+                        color = stripeColor.copy(alpha = 0.88f),
+                        start = Offset(x, size.height),
+                        end = Offset(x + size.height * 0.85f, 0f),
+                        strokeWidth = stroke,
+                    )
+                    x += step
+                }
+            }
+
+            // Sliding vertical capsule thumb (left = Remove/Red, right = Install/Green)
+            val corner = androidx.compose.ui.geometry.CornerRadius(thumbW * 0.45f, thumbW * 0.45f)
+            drawRoundRect(
+                color = Color(0xFF0E141B),
+                topLeft = Offset(thumbX - 1f, pad - 1f),
+                size = Size(thumbW + 2f, thumbH + 2f),
+                cornerRadius = corner,
+            )
+            drawRoundRect(
+                color = Color(0xFFEAF1F7),
+                topLeft = Offset(thumbX, pad),
+                size = Size(thumbW, thumbH),
+                cornerRadius = corner,
+            )
+            drawRoundRect(
+                color = Color(0xFFB8C7D6),
+                topLeft = Offset(thumbX + thumbW * 0.35f, pad + 3.dp.toPx()),
+                size = Size(thumbW * 0.25f, (thumbH - 6.dp.toPx()).coerceAtLeast(2f)),
+                cornerRadius = corner,
+            )
+        }
+    }
 }
 
 @Composable
@@ -514,23 +830,32 @@ private fun Inventory(
 ) {
     Column(
         Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(7.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            GameText("物品栏", fontSize = 16, modifier = Modifier.semantics { heading() })
-            GameText("${parts.size} 件", fontSize = 14, color = MutedText)
+            GameText("物品栏", fontSize = 15, modifier = Modifier.semantics { heading() })
+            Box(
+                Modifier.clip(SmallShape).background(SlotBackground).border(1.dp, Border, SmallShape)
+                    .padding(horizontal = 6.dp, vertical = 1.dp),
+            ) {
+                GameText("${parts.size} 件", fontSize = 11, color = AccentCyan)
+            }
         }
+        val sortedParts = parts.sortedWith(
+            compareBy<InventoryItem>({ it.type.inventoryOrder }, { it.part.product?.price ?: 0 }, { it.id }),
+        )
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
-            modifier = Modifier.fillMaxSize().background(SlotBackground).border(1.dp, Border).padding(2.dp),
+            modifier = Modifier.fillMaxSize().clip(CardShape).background(SlotBackground)
+                .border(1.dp, Border, CardShape).padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            items(parts, key = { it.id }) { item ->
+            items(sortedParts, key = { it.id }) { item ->
                 InventorySlot(artwork, item, item.id == selectedId, onSelect, onPressItem)
             }
         }
@@ -546,12 +871,14 @@ private fun InventorySlot(
     onPressItem: (InventoryItem, PointerId) -> Unit,
 ) {
     val pressItem by rememberUpdatedState(onPressItem)
+    val durabilityColor = if (item.part.working) AccentGreen else DangerRed
     Column(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 76.dp)
-            .background(if (active) Color(0xFF302820) else SlotBackground)
-            .border(if (active) 2.dp else 1.dp, if (active) Amber else Border)
+            .heightIn(min = 80.dp)
+            .clip(SmallShape)
+            .background(if (active) Color(0xFF2D251B) else Panel)
+            .border(if (active) 2.dp else 1.dp, if (active) Amber else Border, SmallShape)
             .pointerInput(item) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -559,18 +886,97 @@ private fun InventorySlot(
                 }
             }
             .clickable(role = Role.Button) { onSelect(item) }
-            .padding(horizontal = 2.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.Center,
+            .padding(horizontal = 3.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        PartThumbnail(artwork, item.type, item.part.product, Modifier.size(width = 44.dp, height = 28.dp))
-        Spacer(Modifier.height(2.dp))
-        GameText(item.label, fontSize = 12)
-        item.storedComputer?.let { computer ->
-            GameText("已收纳 · ${computer.parts.size - 1} 件", fontSize = 11, color = Amber)
+        Box(
+            Modifier.fillMaxWidth().height(32.dp).clip(SmallShape).background(SlotBackground.copy(alpha = 0.85f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            PartThumbnail(artwork, item.type, item.part.product, Modifier.size(width = 44.dp, height = 28.dp))
         }
-        if (item.part.hasPaste) GameText("已涂硅脂", fontSize = 11, color = Amber)
-        GameText("耐久 ${item.part.durability}", fontSize = 11, color = if (item.part.working) MutedText else Amber)
+        GameText(item.label, fontSize = 11)
+        item.storedComputer?.let { computer ->
+            GameText("已收纳 · ${computer.parts.size - 1} 件", fontSize = 10, color = Amber)
+        }
+        if (item.part.hasPaste) GameText("已涂硅脂", fontSize = 10, color = AccentCyan)
+        if (item.type.hasDurability && item.storedComputer == null) {
+            GameText("耐久 ${item.part.durability}", fontSize = 10, color = durabilityColor)
+            Box(Modifier.fillMaxWidth().height(3.dp).clip(SmallShape).background(SlotBackground)) {
+                Box(
+                    Modifier.fillMaxWidth((item.part.durability / 100f).coerceIn(0f, 1f))
+                        .fillMaxHeight().background(durabilityColor),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BenchSelectorDropdown(
+    benches: List<WorkbenchSlot>,
+    activeIndex: Int,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val active = benches.getOrNull(activeIndex) ?: benches.first()
+    val accent = when (active.ownership) {
+        BenchOwnership.Idle -> MutedText
+        BenchOwnership.Owner -> AccentCyan
+        is BenchOwnership.Order -> Amber
+    }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            Modifier
+                .clip(SmallShape)
+                .background(Panel.copy(alpha = 0.92f))
+                .border(1.dp, accent.copy(alpha = 0.75f), SmallShape)
+                .clickable(role = Role.Button, onClick = onToggle)
+                .padding(horizontal = 9.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(Modifier.size(7.dp).clip(CircleShape).background(accent))
+            GameText(active.displayName, fontSize = 12, color = TextColor)
+            GameText(if (expanded) "▲" else "▼", fontSize = 10, color = accent)
+        }
+        if (expanded) {
+            Column(
+                Modifier
+                    .widthIn(min = 160.dp)
+                    .clip(CardShape)
+                    .background(Panel.copy(alpha = 0.97f))
+                    .border(1.dp, BorderHighlight, CardShape)
+                    .padding(4.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                for (bench in benches) {
+                    val isCurrent = bench.index == activeIndex
+                    val dotColor = when (bench.ownership) {
+                        BenchOwnership.Idle -> MutedText
+                        BenchOwnership.Owner -> AccentCyan
+                        is BenchOwnership.Order -> Amber
+                    }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(SmallShape)
+                            .background(if (isCurrent) PanelElevated else SlotBackground)
+                            .border(1.dp, if (isCurrent) Amber.copy(alpha = 0.7f) else Border.copy(alpha = 0.5f), SmallShape)
+                            .clickable(role = Role.Button) { onSelect(bench.index) }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
+                        GameText(bench.displayName, fontSize = 11, color = if (isCurrent) Amber else TextColor)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -583,22 +989,36 @@ internal fun GameButton(
     enabled: Boolean = true,
 ) {
     val highlighted = primary && enabled
+    val bg = when {
+        highlighted -> Brush.verticalGradient(listOf(Color(0xFFFFCE8A), Amber))
+        !enabled -> Brush.verticalGradient(listOf(SlotBackground, SlotBackground))
+        else -> Brush.verticalGradient(listOf(PanelElevated, SlotBackground))
+    }
     Box(
         modifier
-            .heightIn(min = if (primary) 46.dp else 42.dp)
-            .widthIn(min = 70.dp)
-            .background(if (highlighted) Amber else SlotBackground)
-            .border(1.dp, if (highlighted) Color(0xFFC88D52) else Border)
+            .heightIn(min = if (primary) 44.dp else 40.dp)
+            .widthIn(min = 68.dp)
+            .clip(CardShape)
+            .background(bg)
+            .border(
+                1.dp,
+                when {
+                    highlighted -> Color(0xFFFFE0B5)
+                    !enabled -> Border.copy(alpha = 0.45f)
+                    else -> BorderHighlight.copy(alpha = 0.7f)
+                },
+                CardShape,
+            )
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center,
     ) {
         val color = when {
-            !enabled -> MutedText
+            !enabled -> MutedText.copy(alpha = 0.55f)
             highlighted -> DarkInk
             else -> TextColor
         }
-        GameText(label, color = color)
+        GameText(label, color = color, fontSize = 15)
     }
 }
 

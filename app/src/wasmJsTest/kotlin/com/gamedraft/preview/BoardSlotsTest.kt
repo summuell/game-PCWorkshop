@@ -8,11 +8,15 @@ import kotlin.test.assertTrue
 class BoardSlotsTest {
     @Test
     fun assembleEveryBoardAndRestoreItsOccupiedSockets() {
-        // Full-length PCIe, storage M.2 and DIMM counts from the six manufacturers' spec sheets.
         val catalog = mapOf(
-            Product.Z590Master to Triple(3, 3, 4), Product.TufZ590 to Triple(2, 3, 4),
-            Product.H570Steel to Triple(2, 3, 4), Product.B560ProVdh to Triple(1, 2, 4),
-            Product.B560 to Triple(1, 2, 2), Product.H510 to Triple(1, 1, 2),
+            Product.PrimeH610M to Triple(1, 1, 2),
+            Product.TufB650M to Triple(2, 2, 4),
+            Product.MortarB760M to Triple(2, 2, 4),
+            Product.AorusB650E to Triple(2, 3, 4),
+            Product.TomahawkZ790 to Triple(2, 3, 4),
+            Product.RogZ790A to Triple(3, 3, 4),
+            Product.CarbonX870E to Triple(3, 3, 4),
+            Product.HeroZ890 to Triple(3, 3, 4),
         )
         assertEquals(catalog.keys, Product.entries.filter { it.category == ShopCategory.Board }.toSet())
         for ((board, counts) in catalog) {
@@ -32,33 +36,46 @@ class BoardSlotsTest {
                 for (slot in sockets.take(count).reversed()) install(product, slot)
                 assertFalse(sockets.any { session.canInstall(candidate, it) })
             }
-            install(Product.H5Flow)
+            install(Product.Frame4000D)
             install(board)
-            install(Product.Psu550)
+            install(Product.Focus850White)
             install(Product.BoardLead)
-            install(Product.I5)
+            install(Product.I7_13700K)
             session = session.applyPasteToMountedCpu()
-            install(Product.CpuCooler)
-            fill(Product.Dimm16, counts.third)
-            fill(Product.Gtx1660, counts.first)
-            fill(Product.VideoLead, counts.first)
-            fill(Product.Nvme512, counts.second)
+            install(Product.WhiteCooler)
+            fill(Product.VengeanceRgbWhite, counts.third)
+            assertEquals(counts.first, ComputerPart.graphicsSlots.count {
+                session.canInstall(InventoryItem(-1, Product.RogRtx4070TiWhite.slot, Product.RogRtx4070TiWhite.newPart()), it)
+            })
+            val mountedGpus = minOf(2, counts.first)
+            install(Product.RogRtx4070TiWhite, ComputerPart.GraphicsCard)
+            install(Product.VideoLead, ComputerPart.GraphicsCable)
+            if (mountedGpus >= 2) {
+                install(Product.RogRtx4070TiWhite, ComputerPart.GraphicsCard2)
+                install(Product.VideoLead, ComputerPart.GraphicsCable2)
+            }
+            fill(Product.Pro990_2T, counts.second)
             assertEquals(counts.second, session.availableDisks.size)
             val boot = session.availableDisks.last()
             session = session.finishInstallation(boot)
             assertEquals(boot, session.bootDisk)
             assertEquals(null, session.firstStartupFailure())
-            assertTrue(session.hardwareReport().any { it.second.contains("${counts.third * 16} GB DDR4") })
-            assertEquals(counts.first, session.hardwareReport().count { it.first.startsWith("显示适配器") })
+            assertTrue(session.hardwareReport().any { it.second.contains("${counts.third * 16} GB DDR5") })
+            assertEquals(mountedGpus, session.hardwareReport().count { it.first.startsWith("显示适配器") })
             val stored = session.storeComputer()
             val restored = RepairSession.restore(stored.save()).install(stored.inventory.first().id, ComputerPart.Chassis)
             assertEquals(session.parts, restored.parts)
             assertEquals(session.assembly, restored.assembly)
             assertEquals(boot, restored.bootDisk)
-            for (slot in ComputerPart.graphicsLeads.take(counts.first - 1)) session = session.remove(slot)
-            assertEquals(null, session.firstStartupFailure())
-            session = session.remove(ComputerPart.graphicsLeads[counts.first - 1])
+            // Verify cables can be cleanly removed (unplugged)
+            if (mountedGpus >= 2) {
+                session = session.remove(ComputerPart.GraphicsCable2)
+                assertEquals(null, session.firstStartupFailure())
+            }
+            session = session.remove(ComputerPart.GraphicsCable)
             assertEquals(StartupStage.Video, session.firstStartupFailure())
+            session = session.remove(ComputerPart.MotherboardCable)
+            assertEquals(StartupStage.Power, session.firstStartupFailure())
         }
     }
 }
