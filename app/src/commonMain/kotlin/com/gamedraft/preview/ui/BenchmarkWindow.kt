@@ -44,27 +44,35 @@ private const val BenchmarkSampleMillis = 120L
 private val BenchmarkSamples = BenchmarkTest.entries.sumOf { it.samples }
 
 @Composable
-internal fun BenchmarkWindow(session: RepairSession, paused: Boolean) {
+internal fun BenchmarkWindow(
+    session: RepairSession,
+    paused: Boolean,
+    onBenchmarkCompleted: (BenchmarkReport) -> Unit = {},
+) {
     var report by remember(session.assembly, session.parts) { mutableStateOf<BenchmarkReport?>(null) }
     var sample by remember { mutableIntStateOf(0) }
     var cancelled by remember { mutableStateOf(false) }
     val running = report != null && sample < BenchmarkSamples
     val isPaused = rememberUpdatedState(paused)
+    val onDone by rememberUpdatedState(onBenchmarkCompleted)
     LaunchedEffect(running, report) {
+        val activeReport = report ?: return@LaunchedEffect
         if (!running) return@LaunchedEffect
         while (sample < BenchmarkSamples) {
             gameDelay(BenchmarkSampleMillis, isPaused)
             sample++
         }
+        onDone(activeReport)
     }
 
     val current = report
+    val bestRecord = session.benchmarkRecord?.takeIf { it.hasRun }
     when {
         running -> BenchmarkProgress(sample, paused, cancel = {
             report = null
             cancelled = true
         })
-        current != null -> BenchmarkResults(current, runAgain = {
+        current != null -> BenchmarkResults(current, bestRecord, runAgain = {
             sample = 0
             report = session.runHardwareBenchmark()
         })
@@ -78,7 +86,11 @@ internal fun BenchmarkWindow(session: RepairSession, paused: Boolean) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     GameText("整机性能测试", fontSize = 18, color = BenchmarkAccent)
-                    GameText("处理器 · 显卡 · 内存 · 存储", fontSize = 12, color = MutedText)
+                    GameText(
+                        if (bestRecord != null) "当前配置历史最高：${bestRecord.bestOverall} 分" else "处理器 · 显卡 · 内存 · 存储",
+                        fontSize = 12,
+                        color = if (bestRecord != null) AccentGreen else MutedText,
+                    )
                 }
                 Box(Modifier.clip(SmallShape).background(BenchmarkFace).border(1.dp, Border, SmallShape).padding(horizontal = 8.dp, vertical = 3.dp)) {
                     GameText(if (cancelled) "测试已取消" else "预计 15 秒", fontSize = 11, color = if (cancelled) Amber else MutedText)
@@ -170,7 +182,7 @@ private fun BenchmarkProgress(sample: Int, paused: Boolean, cancel: () -> Unit) 
 }
 
 @Composable
-private fun BenchmarkResults(report: BenchmarkReport, runAgain: () -> Unit) {
+private fun BenchmarkResults(report: BenchmarkReport, bestRecord: BenchmarkRecord?, runAgain: () -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             Modifier.fillMaxWidth().clip(CardShape)
@@ -181,7 +193,12 @@ private fun BenchmarkResults(report: BenchmarkReport, runAgain: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                GameText("综合得分", color = BenchmarkAccent, fontSize = 12)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    GameText("综合得分", color = BenchmarkAccent, fontSize = 12)
+                    if (bestRecord != null && bestRecord.bestOverall > 0) {
+                        GameText("历史最高 ${bestRecord.bestOverall} 分", color = AccentGreen, fontSize = 11)
+                    }
+                }
                 Row(
                     verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

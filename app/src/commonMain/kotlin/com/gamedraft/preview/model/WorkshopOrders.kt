@@ -3,10 +3,15 @@ package com.gamedraft.preview
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
-internal enum class OrderDifficulty(val stars: Int, val label: String) {
-    Easy(1, "1★ 简单"),
-    Medium(2, "2★ 进阶"),
-    Hard(3, "3★ 困难"),
+internal enum class OrderDifficulty(
+    val stars: Int,
+    val label: String,
+    val baseLaborFee: Int,
+    val xpReward: Int,
+) {
+    Easy(1, "1★ 简单", 50, 5),
+    Medium(2, "2★ 进阶", 100, 10),
+    Hard(3, "3★ 困难", 200, 20),
 }
 
 internal enum class OrderKind(val label: String) {
@@ -20,6 +25,24 @@ internal enum class BenchmarkMetric(val label: String) {
     Graphics("显卡跑分"),
     Memory("内存跑分"),
     Storage("硬盘跑分"),
+}
+
+internal data class InvoiceLine(
+    val label: String,
+    val amount: Int,
+)
+
+internal data class SettlementInvoice(
+    val title: String,
+    val customerName: String,
+    val isAbandon: Boolean,
+    val lines: List<InvoiceLine>,
+    val totalAmount: Int,
+    val xpEarned: Int = 0,
+    val orderTotalAmount: Int = totalAmount,
+    val selfSales: List<SelfSaleRecord> = emptyList(),
+) {
+    val selfSalesTotal: Int get() = selfSales.sumOf { it.price }
 }
 
 internal data class OriginalPartRecord(
@@ -176,12 +199,12 @@ internal sealed interface OrderRequirement {
         override fun encode(): String = "UpgradeStorage:$minTotalGb"
     }
 
-    data class UpgradeGpu(val minStaticScore: Int, val minLabel: String) : OrderRequirement {
-        override fun encode(): String = "UpgradeGpu:$minStaticScore:$minLabel"
+    data class UpgradeGpu(val minStaticScore: Int, val minLabel: String, val targetPrice: Int = 0) : OrderRequirement {
+        override fun encode(): String = "UpgradeGpu:$minStaticScore:$minLabel:$targetPrice"
     }
 
-    data class UpgradeCpu(val minCpuScore: Int, val hintLabel: String) : OrderRequirement {
-        override fun encode(): String = "UpgradeCpu:$minCpuScore:$hintLabel"
+    data class UpgradeCpu(val minCpuScore: Int, val hintLabel: String, val targetPrice: Int = 0) : OrderRequirement {
+        override fun encode(): String = "UpgradeCpu:$minCpuScore:$hintLabel:$targetPrice"
     }
 
     data class ChangeCase(val targetStyle: CaseStyle) : OrderRequirement {
@@ -206,13 +229,14 @@ internal sealed interface OrderRequirement {
                 "UpgradeStorage" -> parts.getOrNull(1)?.toIntOrNull()?.let(::UpgradeStorage)
                 "UpgradeGpu" -> {
                     val value = parts.getOrNull(1)?.toIntOrNull() ?: return null
-                    // Legacy saves stored tier (1..8); convert to static score if small
                     val score = if (value in 1..20) value * 3_500 else value
-                    UpgradeGpu(score, parts.getOrNull(2).orEmpty())
+                    val targetPrice = parts.getOrNull(3)?.toIntOrNull() ?: 0
+                    UpgradeGpu(score, parts.getOrNull(2).orEmpty(), targetPrice)
                 }
                 "UpgradeCpu" -> {
                     val score = parts.getOrNull(1)?.toIntOrNull() ?: return null
-                    UpgradeCpu(score, parts.getOrNull(2).orEmpty())
+                    val targetPrice = parts.getOrNull(3)?.toIntOrNull() ?: 0
+                    UpgradeCpu(score, parts.getOrNull(2).orEmpty(), targetPrice)
                 }
                 "ChangeCase" -> CaseStyle.entries.firstOrNull { it.name == parts.getOrNull(1) }?.let(::ChangeCase)
                 "ReachBenchmark" -> {
@@ -233,17 +257,18 @@ internal data class WorkshopOrder(
     val customerName: String,
     val title: String,
     val description: String,
-    val reward: Int,
+    val reward: Int = 0, // Legacy field retained for decode compatibility; actual billing uses SettlementInvoice
     val requirements: List<OrderRequirement>,
     val customerBuild: StoredComputer? = null,
     val originalSnapshot: OriginalBuildSnapshot? = null,
     val assignedBenchIndex: Int? = null,
+    val budgetCap: Int = 0,
 ) {
     fun encode(prefix: String): List<String> = buildList {
         val safeTitle = title.replace('|', '/').replace('\n', ' ')
         val safeDesc = description.replace('|', '/').replace('\n', ' ')
         val benchStr = assignedBenchIndex?.toString() ?: "-1"
-        add("$prefix|Meta|$id|${difficulty.name}|${kind.name}|$customerName|$safeTitle|$safeDesc|$reward|$benchStr")
+        add("$prefix|Meta|$id|${difficulty.name}|${kind.name}|$customerName|$safeTitle|$safeDesc|$reward|$benchStr|$budgetCap")
         for (req in requirements) {
             add("$prefix|Req|${req.encode()}")
         }
@@ -258,8 +283,9 @@ internal fun decodeWorkshopOrder(entries: List<String>, prefix: String): Worksho
     val id = fields[0].toIntOrNull() ?: return null
     val difficulty = OrderDifficulty.entries.firstOrNull { it.name == fields[1] } ?: return null
     val kind = OrderKind.entries.firstOrNull { it.name == fields[2] } ?: return null
-    val reward = fields[6].toIntOrNull() ?: return null
+    val reward = fields[6].toIntOrNull() ?: 0
     val benchIdx = fields.getOrNull(7)?.toIntOrNull()?.takeIf { it >= 0 }
+    val budgetCap = fields.getOrNull(8)?.toIntOrNull() ?: 0
     val reqs = entries.filter { it.startsWith("$prefix|Req|") }
         .mapNotNull { OrderRequirement.decode(it.removePrefix("$prefix|Req|")) }
     if (reqs.isEmpty()) return null
@@ -276,10 +302,15 @@ internal fun decodeWorkshopOrder(entries: List<String>, prefix: String): Worksho
         customerBuild = null,
         originalSnapshot = snapshot,
         assignedBenchIndex = benchIdx,
+        budgetCap = budgetCap,
     )
 }
 
-internal data class OrderEvaluation(val passed: Boolean, val feedback: String)
+internal data class OrderEvaluation(
+    val passed: Boolean,
+    val feedback: String,
+    val invoice: SettlementInvoice? = null,
+)
 
 internal data class AbandonPenalty(
     val forfeitFee: Int,
@@ -294,6 +325,9 @@ internal data class AbandonPenalty(
         }
 }
 
+internal fun RepairSession.laborFeeFor(difficulty: OrderDifficulty): Int =
+    (difficulty.baseLaborFee * ReputationTier.forStars(reputationStars).laborMultiplier).roundToInt()
+
 internal fun RepairSession.ensureOrderBoard(): RepairSession {
     if (availableOrders.size == 3) return this
     return refreshOrderBoard()
@@ -303,6 +337,11 @@ internal fun RepairSession.refreshOrderBoard(): RepairSession {
     val seed = nextOrderSeed
     val orders = OrderGenerator.generateBoard(this, seed)
     return copy(availableOrders = orders, nextOrderSeed = seed + 1)
+}
+
+internal fun RepairSession.useFreeRefresh(): RepairSession {
+    if (!freeRefreshAvailable) return this
+    return refreshOrderBoard().copy(freeRefreshAvailable = false)
 }
 
 internal fun RepairSession.acceptOrder(orderId: Int, benchIndex: Int? = null): RepairSession {
@@ -345,13 +384,16 @@ internal fun RepairSession.acceptOrder(orderId: Int, benchIndex: Int? = null): R
 
 internal fun RepairSession.calculateAbandonPenalty(orderId: Int): AbandonPenalty {
     val order = activeOrders.firstOrNull { it.id == orderId } ?: return AbandonPenalty(0, 0)
-    val forfeit = (order.reward * 10) / 100
+    // Forfeit fee = 100% of current-star labor fee for this order's difficulty
+    val forfeit = laborFeeFor(order.difficulty)
     val snap = order.originalSnapshot ?: return AbandonPenalty(forfeit, 0)
-    val benchIdx = order.assignedBenchIndex ?: return AbandonPenalty(forfeit, 0)
-    val bench = benchAt(benchIdx)
+    val benchIdx = order.assignedBenchIndex
+    val benchParts = if (benchIdx != null && benchIdx in 0 until workbenchLevel) {
+        benchAt(benchIdx).parts.filterKeys { it != ComputerPart.SidePanel }
+    } else {
+        emptyMap()
+    }
 
-    // Only inspect the bench surface; inventory is never touched.
-    val benchParts = bench.parts.filterKeys { it != ComputerPart.SidePanel }
     val consumedKeys = mutableSetOf<ComputerPart>()
     var compensation = 0
 
@@ -368,7 +410,7 @@ internal fun RepairSession.calculateAbandonPenalty(orderId: Int): AbandonPenalty
         }
     }
 
-    // Pass 2: check if a compliant non-original replacement on the bench covers each remaining original part.
+    // Pass 2: compliant non-original replacement covers it; otherwise 1.2x purchase price (rounded int).
     for (orig in unmatchedOriginals) {
         val replacement = benchParts.entries.firstOrNull { (slot, part) ->
             slot !in consumedKeys && isCompliantReplacementForAbandon(orig, slot, part)
@@ -376,7 +418,7 @@ internal fun RepairSession.calculateAbandonPenalty(orderId: Int): AbandonPenalty
         if (replacement != null) {
             consumedKeys += replacement.key
         } else {
-            compensation += (orig.shopPrice * 110 + 50) / 100
+            compensation += (orig.shopPrice * 1.2).roundToInt()
         }
     }
     return AbandonPenalty(forfeit, compensation)
@@ -408,31 +450,59 @@ private fun isCompliantReplacementForAbandon(
         ComputerPart.Cooler -> (candidate.product?.coolerWatts ?: 0) >= orig.product.coolerWatts
         ComputerPart.Motherboard -> (candidate.product?.price ?: 0) >= orig.shopPrice
         ComputerPart.Chassis -> candidate.product == orig.product || (candidate.product?.price ?: 0) >= orig.shopPrice
-        else -> true // Cables
+        else -> true
     }
 }
 
-internal fun RepairSession.abandonOrder(orderId: Int): RepairSession {
-    val order = activeOrders.firstOrNull { it.id == orderId } ?: return this
+private fun List<InventoryItem>.clearOrderOwner(order: WorkshopOrder): List<InventoryItem> = map { item ->
+    val stored = item.storedComputer
+    if (stored != null && (stored.ownerOrderId == order.id || (stored.ownerOrderId == null && stored.ownerCustomerName == order.customerName))) {
+        item.copy(storedComputer = stored.copy(ownerCustomerName = null, ownerOrderId = null, occupiedBenchIndex = null))
+    } else {
+        item
+    }
+}
+
+internal fun RepairSession.abandonOrderWithInvoice(orderId: Int): Pair<RepairSession, SettlementInvoice?> {
+    val order = activeOrders.firstOrNull { it.id == orderId } ?: return this to null
     val penalty = calculateAbandonPenalty(orderId)
     val benchIdx = order.assignedBenchIndex
     var next = copy(
         balance = balance - penalty.totalFee,
         activeOrders = activeOrders.filterNot { it.id == orderId },
+        inventory = inventory.clearOrderOwner(order),
+        warehouse = warehouse.clearOrderOwner(order),
     )
     if (benchIdx != null && benchIdx in 0 until next.workbenchLevel) {
-        // Clear bench surface without returning anything; inventory stays completely untouched.
         next = next.updateBench(benchIdx) {
             it.copy(
                 ownership = BenchOwnership.Idle,
                 assembly = ComputerAssembly(),
                 parts = emptyMap(),
                 preferredDisk = ComputerPart.HardDrive,
+                bootVerified = false,
+                benchmarkRecord = null,
             )
         }
     }
-    return next.refreshOrderBoard()
+    val lines = buildList {
+        add(InvoiceLine("违约金 (${order.difficulty.label}工时费 100%)", -penalty.forfeitFee))
+        if (penalty.compensationFee > 0) {
+            add(InvoiceLine("配件赔偿金 (原件进货价 ×1.2)", -penalty.compensationFee))
+        }
+    }
+    val invoice = SettlementInvoice(
+        title = "退单结算单",
+        customerName = order.customerName,
+        isAbandon = true,
+        lines = lines,
+        totalAmount = -penalty.totalFee,
+    )
+    return next.refreshOrderBoard() to invoice
 }
+
+internal fun RepairSession.abandonOrder(orderId: Int): RepairSession =
+    abandonOrderWithInvoice(orderId).first
 
 internal fun RepairSession.abandonActiveOrder(): RepairSession {
     val first = activeOrders.firstOrNull() ?: return this
@@ -443,7 +513,7 @@ internal fun RepairSession.evaluateOrder(orderId: Int): OrderEvaluation {
     val order = activeOrders.firstOrNull { it.id == orderId }
         ?: return OrderEvaluation(false, "当前没有对应的进行中委托。")
     val benchIdx = order.assignedBenchIndex
-        ?: return OrderEvaluation(false, "该委托尚未绑定工位。")
+        ?: return OrderEvaluation(false, "请先将客户的电脑放回工作台后再提交验收。")
     val target = forBench(benchIdx)
 
     if (target.chassis == null) {
@@ -459,7 +529,6 @@ internal fun RepairSession.evaluateOrder(orderId: Int): OrderEvaluation {
     if (target.parts.values.any { it.looseContact }) {
         return OrderEvaluation(false, "仍有部件存在接触不良，请重新拔插后再试。")
     }
-    // Global hard durability floor: >= 50 for all installed durability-bearing parts
     for ((slot, part) in target.parts) {
         if (slot.hasDurability && part.durability < 50) {
             return OrderEvaluation(false, "存在损坏部件（${slot.label} 耐久 ${part.durability}），无法交付。")
@@ -472,7 +541,6 @@ internal fun RepairSession.evaluateOrder(orderId: Int): OrderEvaluation {
         return OrderEvaluation(false, "散热或硅脂尚未处理妥当，开机后仍会过热断电。")
     }
 
-    // Power / cooling check when player owns the corresponding meter (or task explicitly requires it)
     val checkPower = hasPowerMeter || OrderRequirement.FixPowerShortage in order.requirements
     val checkCooling = hasThermalMeter || OrderRequirement.FixCoolingShortage in order.requirements
     if (checkPower && !target.hasEnoughPower) {
@@ -481,18 +549,23 @@ internal fun RepairSession.evaluateOrder(orderId: Int): OrderEvaluation {
     if (checkCooling && !target.hasEnoughCooling) {
         return OrderEvaluation(false, "散热压制不足（CPU 发热 ${target.cpuThermalDemandWatts}W，散热器 ${target.coolerCapacityWatts}W），请更换更强散热器。")
     }
+    if (!target.bootVerified) {
+        return OrderEvaluation(false, "交付前请先进入「开机检测」完成一次有效开机验机（需成功进入桌面且不触发过热断电）。")
+    }
+    val hasBenchmarkReq = order.requirements.any { it is OrderRequirement.ReachBenchmark }
+    val record = target.benchmarkRecord
+    if (hasBenchmarkReq && (record == null || !record.hasRun)) {
+        return OrderEvaluation(false, "该委托包含跑分达标要求，请先在虚拟桌面运行硬件跑分后再提交验收。")
+    }
 
-    val benchmark by lazy { target.runHardwareBenchmark() }
     for (req in order.requirements) {
-        if (!target.satisfiesRequirement(req, benchmark)) {
+        if (!target.satisfiesRequirement(req, record)) {
             return OrderEvaluation(false, failureFeedbackFor(req, order))
         }
     }
 
-    // Anti-downgrade & durability checks
     val snap = order.originalSnapshot
     if (snap == null) {
-        // Custom build from scratch: all durability-bearing parts must be >= 80
         for ((slot, part) in target.parts) {
             if (slot.hasDurability && part.durability < 80) {
                 return OrderEvaluation(false, "从 0 装机交付要求所有配件耐久不低于 80（当前 ${slot.label} 耐久 ${part.durability}）。")
@@ -503,7 +576,12 @@ internal fun RepairSession.evaluateOrder(orderId: Int): OrderEvaluation {
         target.checkDurabilityRules(snap, order.requirements)?.let { return OrderEvaluation(false, it) }
     }
 
-    return OrderEvaluation(true, "客户试机非常满意，验收通过！已入账 ${yuan(order.reward)}。")
+    val invoice = buildSubmissionInvoice(order, target)
+    return OrderEvaluation(
+        passed = true,
+        feedback = "客户试机满意，验收通过！入账 ${yuan(invoice.totalAmount)}，声望经验 +${invoice.xpEarned}。",
+        invoice = invoice,
+    )
 }
 
 internal fun RepairSession.evaluateActiveOrder(): OrderEvaluation {
@@ -511,16 +589,25 @@ internal fun RepairSession.evaluateActiveOrder(): OrderEvaluation {
     return evaluateOrder(first.id)
 }
 
-internal fun RepairSession.submitOrder(orderId: Int): Pair<RepairSession, OrderEvaluation> {
+internal fun RepairSession.submitOrder(
+    orderId: Int,
+    random: Random = Random.Default,
+): Pair<RepairSession, OrderEvaluation> {
     val order = activeOrders.firstOrNull { it.id == orderId }
         ?: return this to OrderEvaluation(false, "当前没有对应的进行中委托。")
     val evaluation = evaluateOrder(orderId)
-    if (!evaluation.passed) return this to evaluation
+    val invoice = evaluation.invoice
+    if (!evaluation.passed || invoice == null) return this to evaluation
     val benchIdx = order.assignedBenchIndex
     var paid = copy(
-        balance = balance + order.reward,
+        balance = balance + invoice.orderTotalAmount,
+        reputationXp = reputationXp + invoice.xpEarned,
         activeOrders = activeOrders.filterNot { it.id == orderId },
         completedOrders = completedOrders + 1,
+        freeRefreshAvailable = true, // 1 free refresh per completed order (non-stacking)
+        giveawayAvailable = true,    // 1 free giveaway chance per completed order (non-stacking)
+        inventory = inventory.clearOrderOwner(order),
+        warehouse = warehouse.clearOrderOwner(order),
     )
     if (benchIdx != null && benchIdx in 0 until paid.workbenchLevel) {
         paid = paid.updateBench(benchIdx) {
@@ -529,15 +616,297 @@ internal fun RepairSession.submitOrder(orderId: Int): Pair<RepairSession, OrderE
                 assembly = ComputerAssembly(),
                 parts = emptyMap(),
                 preferredDisk = ComputerPart.HardDrive,
+                bootVerified = false,
+                benchmarkRecord = null,
             )
         }
     }
-    return paid.refreshOrderBoard() to evaluation
+    val (afterSales, soldSelfPcs) = paid.rollSelfOperatedSales(random)
+    if (soldSelfPcs.isEmpty()) {
+        return afterSales to evaluation
+    }
+    val selfTotal = soldSelfPcs.sumOf { it.price }
+    val combinedInvoice = invoice.copy(
+        totalAmount = invoice.orderTotalAmount + selfTotal,
+        selfSales = soldSelfPcs,
+    )
+    val combinedEval = evaluation.copy(
+        feedback = "客户试机满意，验收通过！订单入账 ${yuan(invoice.orderTotalAmount)}，自营售出 ${soldSelfPcs.size} 台（+${yuan(selfTotal)}），声望经验 +${invoice.xpEarned}。",
+        invoice = combinedInvoice,
+    )
+    return afterSales to combinedEval
 }
 
-internal fun RepairSession.submitActiveOrder(): Pair<RepairSession, OrderEvaluation> {
+internal fun RepairSession.submitActiveOrder(random: Random = Random.Default): Pair<RepairSession, OrderEvaluation> {
     val first = activeOrders.firstOrNull() ?: return this to OrderEvaluation(false, "当前没有进行中的委托。")
-    return submitOrder(first.id)
+    return submitOrder(first.id, random)
+}
+
+private fun RepairSession.buildSubmissionInvoice(order: WorkshopOrder, target: RepairSession): SettlementInvoice {
+    val lines = mutableListOf<InvoiceLine>()
+    val snap = order.originalSnapshot
+    val markup = ReputationTier.forStars(reputationStars).partMarkupMultiplier
+    var effectivePartsBaseCost = 0
+
+    if (snap == null) {
+        // From-scratch build: sum all mounted parts (excluding SidePanel), capped by budgetCap, billed at star markup
+        val rawCost = target.parts.entries
+            .filter { (slot, _) -> slot != ComputerPart.SidePanel }
+            .sumOf { (_, part) -> part.product?.price ?: 0 }
+        val cappedBase = if (order.budgetCap > 0) minOf(rawCost, order.budgetCap) else rawCost
+        effectivePartsBaseCost += cappedBase
+        val partsCharge = (cappedBase * markup).roundToInt()
+        if (partsCharge > 0) {
+            lines += InvoiceLine("配件费 · 整机装机", partsCharge)
+        }
+    } else {
+        val reqs = order.requirements
+        val hasBenchmarkUpgrade = reqs.any { it is OrderRequirement.ReachBenchmark }
+        val tradeInSlots = mutableSetOf<ComputerPart>()
+
+        if (hasBenchmarkUpgrade) {
+            // Upgrade-to-benchmark: bill all parts that are NOT retained healthy originals, capped by order.budgetCap
+            val healthyIds = snap.parts.filter { !it.wasBroken && it.instanceId != 0L }.map { it.instanceId }.toSet()
+            val brokenById = snap.parts.filter { it.wasBroken && it.instanceId != 0L }.associateBy { it.instanceId }
+            var remainingCap = if (order.budgetCap > 0) order.budgetCap else Int.MAX_VALUE
+            var partsTotal = 0
+            for ((slot, part) in target.parts) {
+                if (slot == ComputerPart.SidePanel) continue
+                if (part.instanceId != 0L && part.instanceId in healthyIds) continue
+                val basePrice = part.product?.price ?: 0
+                val allowed = minOf(basePrice, remainingCap).coerceAtLeast(0)
+                remainingCap -= allowed
+                effectivePartsBaseCost += allowed
+                val isRepairedBroken = part.instanceId != 0L && part.instanceId in brokenById
+                partsTotal += if (isRepairedBroken) allowed else (allowed * markup).roundToInt()
+            }
+            if (partsTotal > 0) lines += InvoiceLine("配件费 · 性能升级", partsTotal)
+            // Any healthy original removed for the upgrade counts as trade-in
+            tradeInSlots += snap.parts.filter { !it.wasBroken }.map { it.slot }
+        } else {
+            // Per-requirement billing (only required categories!)
+            val brokenReqs = reqs.filterIsInstance<OrderRequirement.FixLowDurability>().map { it.slot }.toSet()
+            val gpuUpgrade = reqs.filterIsInstance<OrderRequirement.UpgradeGpu>().firstOrNull()
+            val cpuUpgrade = reqs.filterIsInstance<OrderRequirement.UpgradeCpu>().firstOrNull()
+            val ramUpgrade = reqs.filterIsInstance<OrderRequirement.UpgradeRam>().firstOrNull()
+            val storageUpgrade = reqs.filterIsInstance<OrderRequirement.UpgradeStorage>().firstOrNull()
+            val caseChange = reqs.filterIsInstance<OrderRequirement.ChangeCase>().firstOrNull()
+            val fixPower = OrderRequirement.FixPowerShortage in reqs
+            val fixCooling = OrderRequirement.FixCoolingShortage in reqs
+
+            fun billSinglePart(
+                label: String,
+                delivered: HardwarePart?,
+                origRecord: OriginalPartRecord?,
+                capPrice: Int,
+            ) {
+                val p = delivered ?: return
+                val raw = p.product?.price ?: return
+                val capped = if (capPrice > 0) minOf(raw, capPrice) else raw
+                effectivePartsBaseCost += capped
+                val repairedOrig = origRecord != null && origRecord.wasBroken &&
+                    origRecord.instanceId != 0L && p.instanceId == origRecord.instanceId
+                val charge = if (repairedOrig) capped else (capped * markup).roundToInt()
+                if (charge > 0) {
+                    val suffix = if (repairedOrig) " (原件修复)" else ""
+                    lines += InvoiceLine("配件费 · $label$suffix", charge)
+                }
+            }
+
+            // GPU
+            val gpuBroken = brokenReqs.any { it in ComputerPart.graphicsSlots }
+            if (gpuBroken || gpuUpgrade != null) {
+                val origGpu = snap.parts.firstOrNull { it.slot in ComputerPart.graphicsSlots }
+                val deliveredGpu = ComputerPart.graphicsSlots.mapNotNull { target.parts[it] }.maxByOrNull(::staticGraphicsScore)
+                val targetCap = gpuUpgrade?.let { ug ->
+                    ug.targetPrice.takeIf { it > 0 }
+                        ?: Product.entries.filter { it.category == ShopCategory.Graphics && staticGraphicsScore(it.newPart()) >= ug.minStaticScore }
+                            .minOfOrNull { it.price } ?: 0
+                } ?: 0
+                val cap = maxOf(if (gpuBroken) origGpu?.shopPrice ?: 0 else 0, targetCap)
+                billSinglePart("显卡", deliveredGpu, origGpu, cap)
+                if (gpuUpgrade != null) tradeInSlots += ComputerPart.graphicsSlots
+            }
+
+            // CPU
+            val cpuBroken = ComputerPart.Processor in brokenReqs
+            if (cpuBroken || cpuUpgrade != null) {
+                val origCpu = snap.parts.firstOrNull { it.slot == ComputerPart.Processor }
+                val deliveredCpu = target.parts[ComputerPart.Processor]
+                val targetCap = cpuUpgrade?.let { uc ->
+                    uc.targetPrice.takeIf { it > 0 }
+                        ?: Product.entries.filter { it.category == ShopCategory.Cpu && staticCpuScore(it) >= uc.minCpuScore }
+                            .minOfOrNull { it.price } ?: 0
+                } ?: 0
+                val cap = maxOf(if (cpuBroken) origCpu?.shopPrice ?: 0 else 0, targetCap)
+                billSinglePart("处理器", deliveredCpu, origCpu, cap)
+                if (cpuUpgrade != null) tradeInSlots += ComputerPart.Processor
+            }
+
+            // Motherboard
+            if (ComputerPart.Motherboard in brokenReqs) {
+                val origBoard = snap.parts.firstOrNull { it.slot == ComputerPart.Motherboard }
+                billSinglePart("主板", target.parts[ComputerPart.Motherboard], origBoard, origBoard?.shopPrice ?: 0)
+            }
+
+            // PSU
+            val psuBroken = ComputerPart.PowerSupply in brokenReqs
+            if (psuBroken || fixPower) {
+                val origPsu = snap.parts.firstOrNull { it.slot == ComputerPart.PowerSupply }
+                val neededWatts = target.requiredPowerWatts
+                val targetCap = if (fixPower) {
+                    Product.entries.filter { it.category == ShopCategory.Power && it.spec.powerWatts >= neededWatts }
+                        .minOfOrNull { it.price }
+                        ?: Product.entries.filter { it.category == ShopCategory.Power }.maxOf { it.price }
+                } else 0
+                val cap = maxOf(if (psuBroken) origPsu?.shopPrice ?: 0 else 0, targetCap)
+                billSinglePart("电源", target.parts[ComputerPart.PowerSupply], origPsu, cap)
+                if (fixPower) tradeInSlots += ComputerPart.PowerSupply
+            }
+
+            // Cooler
+            val coolerBroken = ComputerPart.Cooler in brokenReqs
+            if (coolerBroken || fixCooling) {
+                val origCooler = snap.parts.firstOrNull { it.slot == ComputerPart.Cooler }
+                val neededWatts = target.cpuThermalDemandWatts
+                val targetCap = if (fixCooling) {
+                    Product.entries.filter { it.category == ShopCategory.Cooling && it.coolerWatts >= neededWatts }
+                        .minOfOrNull { it.price }
+                        ?: Product.entries.filter { it.category == ShopCategory.Cooling }.maxOf { it.price }
+                } else 0
+                val cap = maxOf(if (coolerBroken) origCooler?.shopPrice ?: 0 else 0, targetCap)
+                billSinglePart("散热器", target.parts[ComputerPart.Cooler], origCooler, cap)
+                if (fixCooling) tradeInSlots += ComputerPart.Cooler
+            }
+
+            // Case
+            if (caseChange != null) {
+                val targetCap = Product.entries.firstOrNull { it.caseStyle == caseChange.targetStyle }?.price ?: 0
+                billSinglePart("机箱", target.parts[ComputerPart.Chassis], null, targetCap)
+                tradeInSlots += ComputerPart.Chassis
+            }
+
+            // RAM (broken or expansion)
+            val ramBroken = brokenReqs.any { it in ComputerPart.memorySlots }
+            if (ramBroken || ramUpgrade != null) {
+                val origRams = snap.parts.filter { it.slot in ComputerPart.memorySlots }
+                val healthyIds = origRams.filter { !it.wasBroken && it.instanceId != 0L }.map { it.instanceId }.toSet()
+                val brokenIds = origRams.filter { it.wasBroken && it.instanceId != 0L }.map { it.instanceId }.toSet()
+                val billableSticks = ComputerPart.memorySlots.mapNotNull { target.parts[it] }
+                    .filter { it.instanceId == 0L || it.instanceId !in healthyIds }
+                val cap = when {
+                    ramUpgrade != null && order.budgetCap > 0 -> order.budgetCap
+                    ramUpgrade != null -> {
+                        val addedGb = (ramUpgrade.minTotalGb - snap.ramTotalGb).coerceAtLeast(16)
+                        ((addedGb / 16).coerceAtLeast(1) * Product.HynixDdr5_16G_5600.price * 1.2).roundToInt()
+                    }
+                    else -> origRams.filter { it.wasBroken }.sumOf { it.shopPrice }
+                }
+                var remainingCap = cap
+                var ramTotal = 0
+                for (stick in billableSticks) {
+                    val raw = stick.product?.price ?: 0
+                    val allowed = minOf(raw, remainingCap).coerceAtLeast(0)
+                    remainingCap -= allowed
+                    effectivePartsBaseCost += allowed
+                    val isRepaired = stick.instanceId != 0L && stick.instanceId in brokenIds
+                    ramTotal += if (isRepaired) allowed else (allowed * markup).roundToInt()
+                }
+                if (ramTotal > 0) lines += InvoiceLine("配件费 · 内存", ramTotal)
+                if (ramUpgrade != null) tradeInSlots += ComputerPart.memorySlots
+            }
+
+            // Storage (broken or expansion)
+            val diskSlots = ComputerPart.diskSlots + ComputerPart.HardDrive
+            val diskBroken = brokenReqs.any { it in diskSlots }
+            if (diskBroken || storageUpgrade != null) {
+                val origDisks = snap.parts.filter { it.slot in diskSlots }
+                val healthyIds = origDisks.filter { !it.wasBroken && it.instanceId != 0L }.map { it.instanceId }.toSet()
+                val brokenIds = origDisks.filter { it.wasBroken && it.instanceId != 0L }.map { it.instanceId }.toSet()
+                val billableDisks = diskSlots.mapNotNull { target.parts[it] }
+                    .filter { it.instanceId == 0L || it.instanceId !in healthyIds }
+                val cap = when {
+                    storageUpgrade != null && order.budgetCap > 0 -> order.budgetCap
+                    storageUpgrade != null -> (Product.Pro990_2T.price * 1.2).roundToInt()
+                    else -> origDisks.filter { it.wasBroken }.sumOf { it.shopPrice }
+                }
+                var remainingCap = cap
+                var diskTotal = 0
+                for (disk in billableDisks) {
+                    val raw = disk.product?.price ?: 0
+                    val allowed = minOf(raw, remainingCap).coerceAtLeast(0)
+                    remainingCap -= allowed
+                    effectivePartsBaseCost += allowed
+                    val isRepaired = disk.instanceId != 0L && disk.instanceId in brokenIds
+                    diskTotal += if (isRepaired) allowed else (allowed * markup).roundToInt()
+                }
+                if (diskTotal > 0) lines += InvoiceLine("配件费 · 硬盘", diskTotal)
+                if (storageUpgrade != null) tradeInSlots += diskSlots
+            }
+        }
+
+        // Trade-in deductions for removed healthy originals in required upgrade/replacement slots
+        val deliveredIds = target.parts.values.map { it.instanceId }.filter { it != 0L }.toSet()
+        for (orig in snap.parts) {
+            if (orig.slot !in tradeInSlots) continue
+            if (orig.wasBroken) continue // Broken originals belong to shop with no deduction
+            if (orig.instanceId != 0L && orig.instanceId in deliveredIds) continue // Retained on machine
+            val rate = if (!orig.slot.hasDurability || orig.originalDurability >= 80) 0.5 else 0.2
+            val deduct = (orig.shopPrice * rate).roundToInt()
+            if (deduct > 0) {
+                lines += InvoiceLine("以旧换新抵扣 · ${orig.slot.label}", -deduct)
+            }
+        }
+    }
+
+    // Thermal paste consumable charge (¥6) only when order requirements inevitably disturb CPU/Cooler/Board
+    if (orderRequiresThermalPaste(order, target)) {
+        lines += InvoiceLine("耗材费 · CPU 硅脂", PasteChargePerUse)
+    }
+
+    // Labor fee scaled by current reputation star multiplier
+    val labor = laborFeeFor(order.difficulty)
+    lines += InvoiceLine("工时费 (${order.difficulty.label} · ${reputationStars}★)", labor)
+
+    val orderTotal = lines.sumOf { it.amount }
+    val xpEarned = order.difficulty.xpReward + (effectivePartsBaseCost / 1000)
+
+    return SettlementInvoice(
+        title = "交单结算单",
+        customerName = order.customerName,
+        isAbandon = false,
+        lines = lines,
+        totalAmount = orderTotal,
+        xpEarned = xpEarned,
+        orderTotalAmount = orderTotal,
+    )
+}
+
+private fun orderRequiresThermalPaste(order: WorkshopOrder, target: RepairSession): Boolean {
+    if (order.kind == OrderKind.CustomBuild) return true
+    val snap = order.originalSnapshot
+    val pasteSlots = setOf(ComputerPart.Processor, ComputerPart.Cooler, ComputerPart.Motherboard)
+    for (req in order.requirements) {
+        when (req) {
+            OrderRequirement.ApplyThermalPaste,
+            OrderRequirement.FixCoolingShortage,
+            is OrderRequirement.UpgradeCpu,
+            is OrderRequirement.ChangeCase -> return true
+            is OrderRequirement.FixLowDurability -> if (req.slot in pasteSlots) return true
+            is OrderRequirement.FixLooseContact -> if (req.slot in pasteSlots) return true
+            is OrderRequirement.ReachBenchmark -> {
+                if (snap != null) {
+                    val cpuChanged = target.parts[ComputerPart.Processor]?.instanceId !=
+                        snap.parts.firstOrNull { it.slot == ComputerPart.Processor }?.instanceId
+                    val coolerChanged = target.parts[ComputerPart.Cooler]?.instanceId !=
+                        snap.parts.firstOrNull { it.slot == ComputerPart.Cooler }?.instanceId
+                    if (cpuChanged || coolerChanged) return true
+                }
+            }
+            else -> Unit
+        }
+    }
+    return false
 }
 
 private fun RepairSession.checkAntiDowngrade(
@@ -598,7 +967,6 @@ private fun RepairSession.checkDurabilityRules(
     val upgradedPsu = reqs.any { it is OrderRequirement.FixPowerShortage }
     val upgradedCooler = reqs.any { it is OrderRequirement.FixCoolingShortage }
 
-    // 1. Single-slot durability-bearing parts
     val singles = listOf(
         ComputerPart.Motherboard to false,
         ComputerPart.Processor to upgradedCpu,
@@ -617,7 +985,6 @@ private fun RepairSession.checkDurabilityRules(
         }
     }
 
-    // 2. Multi-slot durability-bearing groups: GPU, RAM, Storage
     checkMultiSlotDurability(
         label = "显卡",
         curParts = ComputerPart.graphicsSlots.mapNotNull { parts[it] },
@@ -653,14 +1020,12 @@ private fun checkMultiSlotDurability(
     isExpansion: Boolean,
 ): String? {
     if (curParts.isEmpty()) return null
-    // Full upgrade or fewer-sticks-higher-capacity consolidated replacement: all delivered parts must be >= 80
     if (isUpgradeAll || curParts.size < origRecords.size) {
         val bad = curParts.firstOrNull { it.durability < 80 }
         if (bad != null) return "${label}耐久不足（当前 ${bad.durability}，要求 ≥ 80）。"
         return null
     }
     if (isExpansion) {
-        // Expansion: retained healthy original instances get min(80, origDurability); newly added/replaced parts need >= 80
         val healthyById = origRecords.filter { !it.wasBroken && it.instanceId != 0L }
             .associateBy { it.instanceId }
         for (cur in curParts) {
@@ -672,8 +1037,6 @@ private fun checkMultiSlotDurability(
         }
         return null
     }
-    // Non-upgrade multi-slot group with curParts.size >= origRecords.size:
-    // Match exact original instances first, then pair remaining healthy originals with remaining parts (sorted)
     val remainingOrig = origRecords.toMutableList()
     val unmatchedCur = mutableListOf<HardwarePart>()
     for (cur in curParts) {
@@ -686,7 +1049,6 @@ private fun checkMultiSlotDurability(
             unmatchedCur += cur
         }
     }
-    // Pair remaining healthy originals (lowest threshold first) with lowest-durability remaining parts; extras & broken slots need 80
     val thresholds = remainingOrig.map { if (it.wasBroken) 80 else minOf(80, it.originalDurability) } +
         List((unmatchedCur.size - remainingOrig.size).coerceAtLeast(0)) { 80 }
     val sortedCur = unmatchedCur.sortedBy { it.durability }
@@ -699,7 +1061,7 @@ private fun checkMultiSlotDurability(
     return null
 }
 
-private fun RepairSession.satisfiesRequirement(req: OrderRequirement, report: BenchmarkReport): Boolean = when (req) {
+private fun RepairSession.satisfiesRequirement(req: OrderRequirement, record: BenchmarkRecord?): Boolean = when (req) {
     OrderRequirement.FixPowerShortage -> suppliedPowerWatts > 0 && hasEnoughPower
     OrderRequirement.FixCoolingShortage -> coolerCapacityWatts > 0 && hasEnoughCooling
     is OrderRequirement.FixLowDurability -> {
@@ -726,7 +1088,6 @@ private fun RepairSession.satisfiesRequirement(req: OrderRequirement, report: Be
         totalStorage >= req.minTotalGb
     }
     is OrderRequirement.UpgradeGpu -> {
-        // Static theoretical performance comparison (independent of durability/power/thermal runtime throttling)
         val bestStaticGpu = ComputerPart.graphicsSlots.indices
             .filter(::graphicsPowered)
             .mapNotNull { parts[ComputerPart.graphicsSlots[it]] }
@@ -739,17 +1100,10 @@ private fun RepairSession.satisfiesRequirement(req: OrderRequirement, report: Be
     }
     is OrderRequirement.ChangeCase -> chassis?.caseStyle == req.targetStyle
     is OrderRequirement.ReachBenchmark -> {
-        if (!hasEnoughPower || !hasEnoughCooling) {
+        if (!hasEnoughPower || !hasEnoughCooling || record == null || !record.hasRun) {
             false
         } else {
-            val actual = when (req.metric) {
-                BenchmarkMetric.Overall -> report.score
-                BenchmarkMetric.Processor -> report.sections.firstOrNull { it.test == BenchmarkTest.Processor }?.score ?: 0
-                BenchmarkMetric.Graphics -> report.sections.firstOrNull { it.test == BenchmarkTest.Graphics }?.score ?: 0
-                BenchmarkMetric.Memory -> report.sections.firstOrNull { it.test == BenchmarkTest.Memory }?.score ?: 0
-                BenchmarkMetric.Storage -> report.sections.firstOrNull { it.test == BenchmarkTest.Storage }?.score ?: 0
-            }
-            actual >= req.minScore
+            record.scoreFor(req.metric) >= req.minScore
         }
     }
 }
@@ -775,10 +1129,34 @@ private fun failureFeedbackFor(req: OrderRequirement, order: WorkshopOrder): Str
 }
 
 internal object OrderGenerator {
-    private val customers = listOf(
-        "阿杰", "小满", "老周", "林晚", "大鹏", "可乐加冰",
-        "小陈", "剪辑师阿K", "学生小李", "设计师苏苏", "老吴", "摄影师阿远",
+    internal val customerTitles = listOf(
+        "剪辑师", "设计师", "程序员", "摄影师", "插画师",
+        "大学生", "主播", "网管", "音乐人", "建模师",
+        "画师", "会计", "研究生", "老板", "老师",
+        "工程师", "编剧", "极客", "玩家", "达人",
     )
+
+    internal val customerNames = listOf(
+        "阿K", "阿杰", "小满", "老周", "林晚", "大鹏",
+        "小陈", "小李", "苏苏", "老吴", "阿远", "小雨",
+        "大刘", "老王", "小张", "阿泽", "可乐", "团子",
+        "阿明", "小七", "老郑", "小北", "阿哲", "小川",
+    )
+
+    private fun pickCustomer(rng: Random, used: MutableSet<String>): String {
+        repeat(40) {
+            val candidate = customerTitles[rng.nextInt(customerTitles.size)] +
+                customerNames[rng.nextInt(customerNames.size)]
+            if (used.add(candidate)) return candidate
+        }
+        for (title in customerTitles) {
+            for (name in customerNames) {
+                val candidate = title + name
+                if (used.add(candidate)) return candidate
+            }
+        }
+        return "顾客${rng.nextInt(100, 999)}"
+    }
 
     internal val powerShortagePhrasings = listOf(
         "我跑了个分，结果跟网上查到的同配置分数差了一大截，帮我看看咋回事。",
@@ -1001,31 +1379,38 @@ internal object OrderGenerator {
 
     fun generateBoard(session: RepairSession, seed: Int): List<WorkshopOrder> {
         val baseId = seed * 10
+        val usedCustomers = (session.activeOrders.map { it.customerName } +
+            session.availableOrders.map { it.customerName }).toMutableSet()
         val easy = if (session.balance < 0) {
-            generateZeroCostFallback(session, baseId + 1, Random(seed * 997 + 11))
+            generateZeroCostFallback(session, baseId + 1, Random(seed * 997 + 11), usedCustomers)
         } else {
-            generateEasy(session, baseId + 1, Random(seed * 997 + 11))
+            generateEasy(session, baseId + 1, Random(seed * 997 + 11), usedCustomers)
         }
         return listOf(
             easy,
-            generateMedium(session, baseId + 2, Random(seed * 997 + 37)),
-            generateHard(session, baseId + 3, Random(seed * 997 + 73)),
+            generateMedium(session, baseId + 2, Random(seed * 997 + 37), usedCustomers),
+            generateHard(session, baseId + 3, Random(seed * 997 + 73), usedCustomers),
         )
     }
 
     /**
-     * When player balance < 0, guarantees a zero-cost executable order:
-     * Priority 1: Loose contact re-seat (only requires starter screwdriver)
-     * Priority 2: Reinstall OS (built-in USB installer available)
-     * Priority 3: Thermal paste (ONLY if pasteUsesRemaining > 0)
+     * When balance < 0, guarantees a zero-cost executable order:
+     * 1. Loose contact re-seat (always executable with starter screwdriver; highest priority)
+     * 2. Reinstall OS (ONLY if player hasSystemUsb)
+     * 3. Thermal paste (ONLY if pasteUsesRemaining > 0)
      */
-    private fun generateZeroCostFallback(session: RepairSession, id: Int, rng: Random): WorkshopOrder {
-        val customer = customers[rng.nextInt(customers.size)]
+    private fun generateZeroCostFallback(
+        session: RepairSession,
+        id: Int,
+        rng: Random,
+        usedCustomers: MutableSet<String>,
+    ): WorkshopOrder {
+        val customer = pickCustomer(rng, usedCustomers)
         val builder = BuildComposer.entryBuild(id, rng)
-        val options = mutableListOf("loose", "reinstall")
+        val options = mutableListOf("loose")
+        if (session.hasSystemUsb) options += "reinstall"
         if (session.pasteUsesRemaining > 0) options += "paste"
-        // Weight loose contact highest
-        val choice = if (rng.nextInt(100) < 55) "loose" else options[rng.nextInt(options.size)]
+        val choice = if (options.size == 1 || rng.nextInt(100) < 55) "loose" else options[rng.nextInt(options.size)]
         val reqs = mutableListOf<OrderRequirement>()
         val desc: String
         val title: String
@@ -1058,96 +1443,102 @@ internal object OrderGenerator {
             customerName = customer,
             title = title,
             description = desc,
-            reward = 550 + rng.nextInt(250),
             requirements = reqs,
             customerBuild = stored,
             originalSnapshot = snap,
         )
     }
 
-    private fun generateEasy(session: RepairSession, id: Int, rng: Random): WorkshopOrder {
-        val customer = customers[rng.nextInt(customers.size)]
-        val pattern = rng.nextInt(6)
+    private fun generateEasy(
+        session: RepairSession,
+        id: Int,
+        rng: Random,
+        usedCustomers: MutableSet<String>,
+    ): WorkshopOrder {
+        val customer = pickCustomer(rng, usedCustomers)
         val builder = BuildComposer.entryBuild(id, rng)
         val reqs = mutableListOf<OrderRequirement>()
         val clauses = mutableListOf<String>()
-        var extraCost = 0
+        var budgetCap = 0
         val title: String
 
-        when {
-            pattern == 0 && session.hasPowerMeter -> {
+        val pasteCost = if (session.pasteUsesRemaining > 0) 0 else ShopTool.ThermalPaste.price
+        val candidates = buildList {
+            add("loose")
+            if (session.hasSystemUsb) add("reinstall")
+            if (session.balance >= pasteCost) add("paste")
+            if (session.balance >= pasteCost + Product.SamsungDdr4_16G_3200.price) add("paste_ram")
+            if (session.balance >= Product.Rx6600.price) add("broken_gpu")
+            if (session.balance >= Product.Rx7700Xt.price) add("broken_upgrade_gpu")
+            if (session.hasPowerMeter && session.balance >= Product.Psu650Gold.price) add("power")
+            if (session.hasThermalMeter && session.balance >= Product.CoolerAk620.price) add("cooling")
+        }
+        val chosen = candidates[rng.nextInt(candidates.size)]
+
+        when (chosen) {
+            "power" -> {
                 builder.setPart(ComputerPart.Processor, Product.I7_13700K, hasPaste = true)
-                builder.setPart(ComputerPart.Cooler, Product.WhiteCooler)
+                builder.setPart(ComputerPart.Cooler, Product.CoolerAk620)
                 builder.setPart(ComputerPart.GraphicsCard, Product.RogRtx4070TiWhite)
                 builder.setPart(ComputerPart.PowerSupply, Product.Psu500Bronze)
                 reqs += OrderRequirement.FixPowerShortage
                 clauses += powerShortagePhrasings[rng.nextInt(powerShortagePhrasings.size)]
-                extraCost += Product.Psu650Gold.price
                 title = "性能异常排查"
             }
-            pattern == 1 && session.hasThermalMeter -> {
+            "cooling" -> {
                 builder.setPart(ComputerPart.Processor, Product.I7_13700K, hasPaste = true)
-                builder.setPart(ComputerPart.Cooler, Product.CoolerBoxBlack)
+                builder.setPart(ComputerPart.Cooler, Product.CoolerAxp90)
                 builder.setPart(ComputerPart.PowerSupply, Product.Psu750Gold)
                 reqs += OrderRequirement.FixCoolingShortage
                 clauses += coolingShortagePhrasings[rng.nextInt(coolingShortagePhrasings.size)]
-                extraCost += Product.WhiteCooler.price
                 title = "高负载掉速排查"
             }
-            pattern == 2 -> {
-                // Broken GPU (0..49) + Upgrade GPU to RX 7700 XT (static score 16_900)
-                // Anti-softlock: if player lacks PowerMeter, ensure PSU easily handles target GPU
-                if (!session.hasPowerMeter) {
-                    builder.setPart(ComputerPart.PowerSupply, Product.Psu750Gold)
-                }
+            "broken_upgrade_gpu" -> {
+                if (!session.hasPowerMeter) builder.setPart(ComputerPart.PowerSupply, Product.Psu750Gold)
                 builder.setBrokenPart(ComputerPart.GraphicsCard, Product.Rx6600)
                 reqs += OrderRequirement.FixLowDurability(ComputerPart.GraphicsCard)
-                reqs += OrderRequirement.UpgradeGpu(staticGraphicsScore(Product.Rx7700Xt.newPart()), "RX 7700 XT")
+                reqs += OrderRequirement.UpgradeGpu(staticGraphicsScore(Product.Rx7700Xt.newPart()), "RX 7700 XT", Product.Rx7700Xt.price)
                 clauses += lowDurabilityGpuPhrasings[rng.nextInt(lowDurabilityGpuPhrasings.size)]
                 clauses += upgradeGpuPhrasings("RX 7700 XT").let { it[rng.nextInt(it.size)] }
-                extraCost += Product.Rx7700Xt.price
                 title = "黑屏检修与显卡升级"
             }
-            pattern == 3 -> {
+            "paste_ram" -> {
+                builder.setPart(ComputerPart.Processor, Product.I5_12400F, hasPaste = false)
+                reqs += OrderRequirement.ApplyThermalPaste
+                reqs += OrderRequirement.UpgradeRam(32)
+                clauses += pastePhrasings[rng.nextInt(pastePhrasings.size)]
+                clauses += upgradeRamPhrasings(32).let { it[rng.nextInt(it.size)] }
+                budgetCap = (Product.SamsungDdr4_16G_3200.price * 1.2).roundToInt()
+                title = "自动断电与内存升级"
+            }
+            "paste" -> {
                 builder.setPart(ComputerPart.Processor, Product.I5_12400F, hasPaste = false)
                 reqs += OrderRequirement.ApplyThermalPaste
                 clauses += pastePhrasings[rng.nextInt(pastePhrasings.size)]
-                extraCost += ShopTool.ThermalPaste.price
-                if (rng.nextBoolean()) {
-                    reqs += OrderRequirement.UpgradeRam(32)
-                    clauses += upgradeRamPhrasings(32).let { it[rng.nextInt(it.size)] }
-                    extraCost += Product.SamsungDdr4_16G_3200.price
-                    title = "自动断电与内存升级"
-                } else {
-                    title = "开机秒断电排查"
-                }
+                title = "开机秒断电排查"
             }
-            pattern == 4 -> {
-                // Loose contact (healthy 50..100 durability)
+            "reinstall" -> {
+                builder.setDiskBlank()
+                reqs += OrderRequirement.ReinstallSystem
+                clauses += reinstallOsPhrasings[rng.nextInt(reinstallOsPhrasings.size)]
+                title = "无法进入系统修复"
+            }
+            "broken_gpu" -> {
+                builder.setBrokenPart(ComputerPart.GraphicsCard, Product.Rx6600)
+                reqs += OrderRequirement.FixLowDurability(ComputerPart.GraphicsCard)
+                clauses += lowDurabilityGpuPhrasings[rng.nextInt(lowDurabilityGpuPhrasings.size)]
+                title = "黑屏点不亮维修"
+            }
+            else -> {
                 val looseSlot = listOf(ComputerPart.GraphicsCard, ComputerPart.MemoryLeft, ComputerPart.GraphicsCable)[rng.nextInt(3)]
                 builder.setLoose(looseSlot)
                 reqs += OrderRequirement.FixLooseContact(looseSlot)
                 clauses += looseContactPhrasings[rng.nextInt(looseContactPhrasings.size)]
                 title = "开机无响应检修"
             }
-            else -> {
-                if (rng.nextBoolean()) {
-                    builder.setDiskBlank()
-                    reqs += OrderRequirement.ReinstallSystem
-                    clauses += reinstallOsPhrasings[rng.nextInt(reinstallOsPhrasings.size)]
-                    title = "无法进入系统修复"
-                } else {
-                    builder.setBrokenPart(ComputerPart.GraphicsCard, Product.Rx6600)
-                    reqs += OrderRequirement.FixLowDurability(ComputerPart.GraphicsCard)
-                    clauses += lowDurabilityGpuPhrasings[rng.nextInt(lowDurabilityGpuPhrasings.size)]
-                    extraCost += Product.Rx6600.price
-                    title = "黑屏点不亮维修"
-                }
-            }
         }
 
         val (stored, snap) = builder.buildWithSnapshot()
-        val reward = extraCost + 450 + rng.nextInt(250)
         return WorkshopOrder(
             id = id,
             difficulty = OrderDifficulty.Easy,
@@ -1155,26 +1546,33 @@ internal object OrderGenerator {
             customerName = customer,
             title = title,
             description = clauses.joinToString(" 另外，"),
-            reward = reward,
             requirements = reqs,
             customerBuild = stored,
             originalSnapshot = snap,
+            budgetCap = budgetCap,
         )
     }
 
-    private fun generateMedium(session: RepairSession, id: Int, rng: Random): WorkshopOrder {
-        val customer = customers[rng.nextInt(customers.size)]
+    private fun generateMedium(
+        session: RepairSession,
+        id: Int,
+        rng: Random,
+        usedCustomers: MutableSet<String>,
+    ): WorkshopOrder {
+        val customer = pickCustomer(rng, usedCustomers)
         val builder = BuildComposer.midBuild(id, rng)
         val reqs = mutableListOf<OrderRequirement>()
         val clauses = mutableListOf<String>()
-        var extraCost = 0
+        var budgetCap = 0
 
         val faultCandidates = mutableListOf<String>().apply {
             add("paste")
             add("loose")
-            add("reinstall")
             add("dead_ram")
-            add("dead_drive")
+            if (session.hasSystemUsb) {
+                add("reinstall")
+                add("dead_drive")
+            }
             if (session.hasPowerMeter) add("power")
             if (session.hasThermalMeter) add("cooling")
         }
@@ -1186,10 +1584,9 @@ internal object OrderGenerator {
                     builder.clearCpuPaste()
                     reqs += OrderRequirement.ApplyThermalPaste
                     clauses += pastePhrasings[rng.nextInt(pastePhrasings.size)]
-                    extraCost += ShopTool.ThermalPaste.price
                 }
                 "loose" -> {
-                    val slot = if (rng.nextBoolean()) ComputerPart.MemoryLeft else ComputerPart.MotherboardCable
+                    val slot = if ("dead_ram" !in chosenFaults && rng.nextBoolean()) ComputerPart.MemoryLeft else ComputerPart.MotherboardCable
                     builder.setLoose(slot)
                     reqs += OrderRequirement.FixLooseContact(slot)
                     clauses += looseContactPhrasings[rng.nextInt(looseContactPhrasings.size)]
@@ -1203,13 +1600,11 @@ internal object OrderGenerator {
                     builder.setBrokenPart(ComputerPart.MemoryLeft, Product.SamsungDdr5_16G_4800)
                     reqs += OrderRequirement.FixLowDurability(ComputerPart.MemoryLeft)
                     clauses += lowDurabilityRamPhrasings[rng.nextInt(lowDurabilityRamPhrasings.size)]
-                    extraCost += Product.SamsungDdr5_16G_4800.price
                 }
                 "dead_drive" -> {
                     builder.setBrokenPart(ComputerPart.SolidStateDrive, Product.Samsung990Evo_1T, system = DiskSystem.Original)
                     reqs += OrderRequirement.FixLowDurability(ComputerPart.SolidStateDrive)
                     clauses += lowDurabilityDrivePhrasings[rng.nextInt(lowDurabilityDrivePhrasings.size)]
-                    extraCost += Product.Samsung990Evo_1T.price
                 }
                 "power" -> {
                     builder.setPart(ComputerPart.Processor, Product.I7_13700K, hasPaste = builder.cpuHasPaste)
@@ -1217,14 +1612,12 @@ internal object OrderGenerator {
                     builder.setPart(ComputerPart.PowerSupply, Product.Psu500Bronze)
                     reqs += OrderRequirement.FixPowerShortage
                     clauses += powerShortagePhrasings[rng.nextInt(powerShortagePhrasings.size)]
-                    extraCost += Product.Psu650Gold.price
                 }
                 "cooling" -> {
                     builder.setPart(ComputerPart.Processor, Product.I7_14700K, hasPaste = builder.cpuHasPaste)
-                    builder.setPart(ComputerPart.Cooler, Product.CoolerBoxBlack)
+                    builder.setPart(ComputerPart.Cooler, Product.CoolerAxp90)
                     reqs += OrderRequirement.FixCoolingShortage
                     clauses += coolingShortagePhrasings[rng.nextInt(coolingShortagePhrasings.size)]
-                    extraCost += Product.CoolerAio240White.price
                 }
             }
         }
@@ -1234,44 +1627,33 @@ internal object OrderGenerator {
             0 -> {
                 reqs += OrderRequirement.UpgradeRam(32)
                 clauses += upgradeRamPhrasings(32).let { it[rng.nextInt(it.size)] }
-                extraCost += Product.SamsungDdr5_16G_5600.price
+                val base = if ("dead_ram" in chosenFaults) Product.HynixDdr5_16G_5600.price * 2 else Product.HynixDdr5_16G_5600.price
+                budgetCap = (base * 1.2).roundToInt()
             }
             1 -> {
                 reqs += OrderRequirement.UpgradeStorage(2000)
                 clauses += upgradeStoragePhrasings(2000).let { it[rng.nextInt(it.size)] }
-                extraCost += Product.Pro990_2T.price
+                budgetCap = (Product.Pro990_2T.price * 1.2).roundToInt()
             }
             2 -> {
-                // Upgrade GPU: anti-softlock PSU check if PowerMeter not owned
-                if (!session.hasPowerMeter) {
-                    builder.setPart(ComputerPart.PowerSupply, Product.Focus850White)
-                }
-                reqs += OrderRequirement.UpgradeGpu(staticGraphicsScore(Product.Rtx4070Super.newPart()), "RTX 4070 SUPER")
+                if (!session.hasPowerMeter) builder.setPart(ComputerPart.PowerSupply, Product.Focus850White)
+                reqs += OrderRequirement.UpgradeGpu(staticGraphicsScore(Product.Rtx4070Super.newPart()), "RTX 4070 SUPER", Product.Rtx4070Super.price)
                 clauses += upgradeGpuPhrasings("RTX 4070 SUPER").let { it[rng.nextInt(it.size)] }
-                extraCost += Product.Rtx4070Super.price
             }
             3 -> {
-                // Upgrade CPU: anti-softlock PSU & Cooler check if meters not owned
-                if (!session.hasPowerMeter) {
-                    builder.setPart(ComputerPart.PowerSupply, Product.Focus850White)
-                }
-                if (!session.hasThermalMeter) {
-                    builder.setPart(ComputerPart.Cooler, Product.CoolerAio240White)
-                }
-                reqs += OrderRequirement.UpgradeCpu(staticCpuScore(Product.I7_13700K), "i7-13700K")
+                if (!session.hasPowerMeter) builder.setPart(ComputerPart.PowerSupply, Product.Focus850White)
+                if (!session.hasThermalMeter) builder.setPart(ComputerPart.Cooler, Product.CoolerFrozen240)
+                reqs += OrderRequirement.UpgradeCpu(staticCpuScore(Product.I7_13700K), "i7-13700K", Product.I7_13700K.price)
                 clauses += upgradeCpuPhrasings("i7-13700K").let { it[rng.nextInt(it.size)] }
-                extraCost += Product.I7_13700K.price
             }
             else -> {
                 val targetStyle = CaseStyle.entries.filterNot { it == builder.caseStyle }.let { it[rng.nextInt(it.size)] }
                 reqs += OrderRequirement.ChangeCase(targetStyle)
                 clauses += changeCasePhrasings(targetStyle).let { it[rng.nextInt(it.size)] }
-                extraCost += 650
             }
         }
 
         val (stored, snap) = builder.buildWithSnapshot()
-        val reward = extraCost + 1_100 + rng.nextInt(500)
         return WorkshopOrder(
             id = id,
             difficulty = OrderDifficulty.Medium,
@@ -1279,18 +1661,30 @@ internal object OrderGenerator {
             customerName = customer,
             title = "综合检修与升级",
             description = clauses.joinToString(" "),
-            reward = reward,
             requirements = reqs,
             customerBuild = stored,
             originalSnapshot = snap,
+            budgetCap = budgetCap,
         )
     }
 
-    private fun generateHard(session: RepairSession, id: Int, rng: Random): WorkshopOrder {
-        val customer = customers[rng.nextInt(customers.size)]
-        return when (rng.nextInt(3)) {
-            0 -> generateHardCustomBuild(id, customer, rng)
-            1 -> generateHardUpgradeBenchmark(session, id, customer, rng)
+    private fun generateHard(
+        session: RepairSession,
+        id: Int,
+        rng: Random,
+        usedCustomers: MutableSet<String>,
+    ): WorkshopOrder {
+        val customer = pickCustomer(rng, usedCustomers)
+        val modes = buildList {
+            if (session.hasSystemUsb) {
+                add("custom_build")
+                add("upgrade_bench")
+            }
+            add("vague")
+        }
+        return when (modes[rng.nextInt(modes.size)]) {
+            "custom_build" -> generateHardCustomBuild(id, customer, rng)
+            "upgrade_bench" -> generateHardUpgradeBenchmark(session, id, customer, rng)
             else -> generateHardVagueDiagnosis(session, id, customer, rng)
         }
     }
@@ -1298,25 +1692,25 @@ internal object OrderGenerator {
     private fun generateHardCustomBuild(id: Int, customer: String, rng: Random): WorkshopOrder {
         val reqs = mutableListOf<OrderRequirement>()
         val targetParts = mutableListOf<String>()
-        val estimatedCost: Int
+        val referenceCost: Int
 
         when (rng.nextInt(3)) {
             0 -> {
                 reqs += OrderRequirement.ReachBenchmark(BenchmarkMetric.Overall, 14_500)
                 targetParts += "整机综合跑分 ≥ 14500"
-                estimatedCost = 9_500
+                referenceCost = 9_500
             }
             1 -> {
                 reqs += OrderRequirement.ReachBenchmark(BenchmarkMetric.Graphics, 22_000)
                 reqs += OrderRequirement.ReachBenchmark(BenchmarkMetric.Processor, 18_500)
                 targetParts += "显卡跑分 ≥ 22000 且处理器跑分 ≥ 18500"
-                estimatedCost = 13_500
+                referenceCost = 13_500
             }
             else -> {
                 reqs += OrderRequirement.ReachBenchmark(BenchmarkMetric.Overall, 20_000)
                 reqs += OrderRequirement.ReachBenchmark(BenchmarkMetric.Storage, 4_200)
                 targetParts += "整机综合跑分 ≥ 20000 且硬盘跑分 ≥ 4200"
-                estimatedCost = 15_500
+                referenceCost = 15_500
             }
         }
         val extraStyle = if (rng.nextBoolean()) {
@@ -1326,7 +1720,6 @@ internal object OrderGenerator {
         } else ""
 
         val desc = customBuildBenchmarkPhrasings(targetParts.joinToString("、")).let { it[rng.nextInt(it.size)] } + extraStyle
-        val reward = estimatedCost + 2_600 + rng.nextInt(1_200)
         return WorkshopOrder(
             id = id,
             difficulty = OrderDifficulty.Hard,
@@ -1334,10 +1727,10 @@ internal object OrderGenerator {
             customerName = customer,
             title = "高端定制装机",
             description = desc,
-            reward = reward,
             requirements = reqs,
             customerBuild = null,
             originalSnapshot = null,
+            budgetCap = (referenceCost * 1.2).roundToInt(),
         )
     }
 
@@ -1345,34 +1738,32 @@ internal object OrderGenerator {
         val builder = BuildComposer.midBuild(id, rng)
         val reqs = mutableListOf<OrderRequirement>()
         val targetText: String
-        var estimatedCost = 0
+        var referenceCost = 0
 
-        // Anti-softlock: ensure PSU/Cooler are sufficient for upgraded hardware when meters are not unlocked
         if (!session.hasPowerMeter) builder.setPart(ComputerPart.PowerSupply, Product.Focus850White)
-        if (!session.hasThermalMeter) builder.setPart(ComputerPart.Cooler, Product.CoolerAio240White)
+        if (!session.hasThermalMeter) builder.setPart(ComputerPart.Cooler, Product.CoolerFrozen240)
 
         if (rng.nextBoolean()) {
             reqs += OrderRequirement.ReachBenchmark(BenchmarkMetric.Graphics, 22_000)
             targetText = "显卡跑分 ≥ 22000"
-            estimatedCost += Product.RogRtx4070TiWhite.price
+            referenceCost += Product.RogRtx4070TiWhite.price
         } else {
             reqs += OrderRequirement.ReachBenchmark(BenchmarkMetric.Overall, 17_500)
             targetText = "整机综合跑分 ≥ 17500"
-            estimatedCost += Product.Rtx4070Super.price + Product.I7_13700K.price
+            referenceCost += Product.Rtx4070Super.price + Product.I7_13700K.price
         }
         if (session.hasPowerMeter && rng.nextBoolean()) {
             builder.setPart(ComputerPart.PowerSupply, Product.Psu500Bronze)
             reqs += OrderRequirement.FixPowerShortage
-            estimatedCost += Product.Psu750Gold.price
+            referenceCost += Product.Psu750Gold.price
         } else if (session.hasThermalMeter && rng.nextBoolean()) {
-            builder.setPart(ComputerPart.Cooler, Product.CoolerBoxBlack)
+            builder.setPart(ComputerPart.Cooler, Product.CoolerAxp90)
             reqs += OrderRequirement.FixCoolingShortage
-            estimatedCost += Product.CoolerAio240White.price
+            referenceCost += Product.CoolerFrozen240.price
         }
 
         val (stored, snap) = builder.buildWithSnapshot()
         val desc = upgradeBenchmarkPhrasings(targetText).let { it[rng.nextInt(it.size)] }
-        val reward = estimatedCost + 2_200 + rng.nextInt(900)
         return WorkshopOrder(
             id = id,
             difficulty = OrderDifficulty.Hard,
@@ -1380,19 +1771,19 @@ internal object OrderGenerator {
             customerName = customer,
             title = "性能达标深度升级",
             description = desc,
-            reward = reward,
             requirements = reqs,
             customerBuild = stored,
             originalSnapshot = snap,
+            budgetCap = (referenceCost * 1.2).roundToInt(),
         )
     }
 
     private fun generateHardVagueDiagnosis(session: RepairSession, id: Int, customer: String, rng: Random): WorkshopOrder {
         val builder = BuildComposer.midBuild(id, rng)
         val reqs = mutableListOf<OrderRequirement>()
-        var extraCost = 0
 
-        val pool = mutableListOf("paste", "loose", "reinstall", "dead_gpu")
+        val pool = mutableListOf("paste", "loose", "dead_gpu")
+        if (session.hasSystemUsb) pool += "reinstall"
         if (session.hasPowerMeter) pool += "power"
         if (session.hasThermalMeter) pool += "cooling"
         val count = (2 + rng.nextInt(3)).coerceAtMost(pool.size)
@@ -1402,7 +1793,6 @@ internal object OrderGenerator {
                 "paste" -> {
                     builder.clearCpuPaste()
                     reqs += OrderRequirement.ApplyThermalPaste
-                    extraCost += ShopTool.ThermalPaste.price
                 }
                 "loose" -> {
                     val slot = if (rng.nextBoolean()) ComputerPart.MemoryLeft else ComputerPart.GraphicsCable
@@ -1416,7 +1806,6 @@ internal object OrderGenerator {
                 "dead_gpu" -> {
                     if ("power" !in chosen) {
                         builder.setBrokenPart(ComputerPart.GraphicsCard, Product.Rtx3060)
-                        extraCost += Product.Rtx3060.price
                     }
                     reqs += OrderRequirement.FixLowDurability(ComputerPart.GraphicsCard)
                 }
@@ -1429,20 +1818,17 @@ internal object OrderGenerator {
                     }
                     builder.setPart(ComputerPart.PowerSupply, Product.Psu500Bronze)
                     reqs += OrderRequirement.FixPowerShortage
-                    extraCost += Product.Psu750Gold.price + if ("dead_gpu" in chosen) Product.RogRtx4070TiWhite.price else 0
                 }
                 "cooling" -> {
                     builder.setPart(ComputerPart.Processor, Product.I7_14700K, hasPaste = builder.cpuHasPaste)
-                    builder.setPart(ComputerPart.Cooler, Product.CoolerBoxBlack)
+                    builder.setPart(ComputerPart.Cooler, Product.CoolerAxp90)
                     reqs += OrderRequirement.FixCoolingShortage
-                    extraCost += Product.CoolerAio240White.price
                 }
             }
         }
 
         val (stored, snap) = builder.buildWithSnapshot()
         val desc = hardVagueDiagnosisPhrasings[rng.nextInt(hardVagueDiagnosisPhrasings.size)]
-        val reward = extraCost + 1_900 + rng.nextInt(800)
         return WorkshopOrder(
             id = id,
             difficulty = OrderDifficulty.Hard,
@@ -1450,7 +1836,6 @@ internal object OrderGenerator {
             customerName = customer,
             title = "疑难杂症全盘排查",
             description = desc,
-            reward = reward,
             requirements = reqs,
             customerBuild = stored,
             originalSnapshot = snap,
@@ -1563,8 +1948,8 @@ private class BuildComposer(
                 ComputerPart.SidePanel to makePart(orderId, rng, ComputerPart.SidePanel, caseProduct),
                 ComputerPart.Motherboard to makePart(orderId, rng, ComputerPart.Motherboard, Product.RogZ790A),
                 ComputerPart.Processor to makePart(orderId, rng, ComputerPart.Processor, Product.I5_13600KF, hasPaste = true),
-                ComputerPart.Cooler to makePart(orderId, rng, ComputerPart.Cooler, Product.WhiteCooler),
-                ComputerPart.MemoryLeft to makePart(orderId, rng, ComputerPart.MemoryLeft, Product.SamsungDdr5_16G_5600),
+                ComputerPart.Cooler to makePart(orderId, rng, ComputerPart.Cooler, Product.CoolerAk620),
+                ComputerPart.MemoryLeft to makePart(orderId, rng, ComputerPart.MemoryLeft, Product.HynixDdr5_16G_5600),
                 ComputerPart.SolidStateDrive to makePart(orderId, rng, ComputerPart.SolidStateDrive, Product.Samsung990Evo_1T, system = DiskSystem.Original),
                 ComputerPart.PowerSupply to makePart(orderId, rng, ComputerPart.PowerSupply, Product.Psu750Gold),
                 ComputerPart.GraphicsCard to makePart(orderId, rng, ComputerPart.GraphicsCard, Product.Rtx4060),

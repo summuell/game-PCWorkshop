@@ -56,7 +56,12 @@ private val WindowAccent = AccentCyan
 private val WindowShape = RoundedCornerShape(9.dp)
 
 @Composable
-internal fun ComputerDesktop(session: RepairSession, usb: Boolean, paused: Boolean) {
+internal fun ComputerDesktop(
+    session: RepairSession,
+    usb: Boolean,
+    paused: Boolean,
+    onBenchmarkCompleted: (BenchmarkReport) -> Unit = {},
+) {
     var page by remember { mutableStateOf(Location.Desktop) }
     var startMenuOpen by remember { mutableStateOf(false) }
     var denied by remember { mutableStateOf<String?>(null) }
@@ -163,7 +168,7 @@ internal fun ComputerDesktop(session: RepairSession, usb: Boolean, paused: Boole
                                         FileRow(Location.Benchmark, "3D") { navigate(Location.Benchmark) }
                                     }
                                     Location.Hardware -> HardwareReport(session)
-                                    Location.Benchmark -> if (usb) BenchmarkWindow(session, paused)
+                                    Location.Benchmark -> if (usb) BenchmarkWindow(session, paused, onBenchmarkCompleted)
                                     Location.Bin, Location.Data, Location.Extra, Location.ExtraF, Location.ExtraG -> Unit
                                     Location.Desktop -> Unit
                                 }

@@ -20,7 +20,7 @@ class BoardSlotsTest {
         )
         assertEquals(catalog.keys, Product.entries.filter { it.category == ShopCategory.Board }.toSet())
         for ((board, counts) in catalog) {
-            var session = RepairSession()
+            var session = RepairSession(balance = 120_000)
             fun install(product: Product, slot: ComputerPart = product.slot) {
                 session = session.buy(product)
                 val item = session.inventory.first()
@@ -42,8 +42,8 @@ class BoardSlotsTest {
             install(Product.BoardLead)
             install(Product.I7_13700K)
             session = session.applyPasteToMountedCpu()
-            install(Product.WhiteCooler)
-            fill(Product.VengeanceRgbWhite, counts.third)
+            install(Product.CoolerAk620)
+            fill(Product.HynixDdr5_16G_5600, counts.third)
             assertEquals(counts.first, ComputerPart.graphicsSlots.count {
                 session.canInstall(InventoryItem(-1, Product.RogRtx4070TiWhite.slot, Product.RogRtx4070TiWhite.newPart()), it)
             })

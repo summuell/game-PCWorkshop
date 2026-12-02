@@ -1,5 +1,7 @@
 package com.gamedraft.preview
 
+import kotlin.math.abs
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -9,17 +11,17 @@ class HardwareBenchmarkTest {
     @Test
     fun scoresInstalledComponentsAndKeepsTheSystemDiskInTheComposite() {
         val singleRam = build()
-        val dualRam = singleRam.mount(Product.VengeanceRgbWhite, ComputerPart.MemoryThird)
-        val low = singleRam.runHardwareBenchmark()
-        val high = dualRam.runHardwareBenchmark()
+        val dualRam = singleRam.mount(Product.HynixDdr5_16G_5600, ComputerPart.MemoryThird)
+        val low = singleRam.runHardwareBenchmark(random = null)
+        val high = dualRam.runHardwareBenchmark(random = null)
 
-        assertEquals(low, singleRam.runHardwareBenchmark())
+        assertEquals(low, singleRam.runHardwareBenchmark(random = null))
         assertEquals(low.section(BenchmarkTest.Processor), high.section(BenchmarkTest.Processor))
         assertTrue(high.section(BenchmarkTest.Memory).score > low.section(BenchmarkTest.Memory).score)
         assertTrue(high.score > low.score)
         assertEquals(2, high.section(BenchmarkTest.Memory).devices.size)
 
-        val extra = dualRam.mount(Product.Pro990_2T, ComputerPart.SolidStateDrive2).runHardwareBenchmark()
+        val extra = dualRam.mount(Product.Pro990_2T, ComputerPart.SolidStateDrive2).runHardwareBenchmark(random = null)
         val storage = extra.section(BenchmarkTest.Storage)
         assertEquals(high.score, extra.score)
         assertEquals(2, storage.devices.size)
@@ -27,10 +29,10 @@ class HardwareBenchmarkTest {
         assertTrue(storage.devices.last().details.contains("3255 MB/s"))
 
         val secondGpu = dualRam.mount(Product.RogRtx4070TiWhite, ComputerPart.GraphicsCard2)
-        val graphics = secondGpu.runHardwareBenchmark().section(BenchmarkTest.Graphics)
+        val graphics = secondGpu.runHardwareBenchmark(random = null).section(BenchmarkTest.Graphics)
         assertEquals(2, graphics.devices.size)
         assertNull(graphics.devices.last().score)
-        val powered = secondGpu.mount(Product.VideoLead, ComputerPart.GraphicsCable2).runHardwareBenchmark()
+        val powered = secondGpu.mount(Product.VideoLead, ComputerPart.GraphicsCable2).runHardwareBenchmark(random = null)
         assertTrue(powered.section(BenchmarkTest.Graphics).devices.last().score!! > 0)
         assertEquals(high.score, powered.score)
     }
@@ -38,81 +40,103 @@ class HardwareBenchmarkTest {
     @Test
     fun distinguishesChannelPairing() {
         val base = build()
-        val single = base.mount(Product.VengeanceRgbWhite, ComputerPart.MemoryRight)
-        val dual = base.mount(Product.VengeanceRgbWhite, ComputerPart.MemoryThird)
-        assertTrue(dual.runHardwareBenchmark().section(BenchmarkTest.Memory).score >
-            single.runHardwareBenchmark().section(BenchmarkTest.Memory).score)
+        val single = base.mount(Product.HynixDdr5_16G_5600, ComputerPart.MemoryRight)
+        val dual = base.mount(Product.HynixDdr5_16G_5600, ComputerPart.MemoryThird)
+        assertTrue(dual.runHardwareBenchmark(random = null).section(BenchmarkTest.Memory).score >
+            single.runHardwareBenchmark(random = null).section(BenchmarkTest.Memory).score)
     }
 
     @Test
-    fun ranksIntelAndAmdCpusAndGpusByRealPerformance() {
-        fun cpuScore(cpu: Product) = build(cpu = cpu).runHardwareBenchmark().section(BenchmarkTest.Processor).score
-        fun gpuScore(gpu: Product) = build(gpu = gpu).runHardwareBenchmark().section(BenchmarkTest.Graphics).score
-
-        val intelLadder = listOf(
-            Product.I3_12100F, Product.I5_12400F, Product.I5_13600KF,
-            Product.I7_13700K, Product.I7_14700K, Product.I9_14900K,
-        ).map(::cpuScore)
-        assertTrue(intelLadder.zipWithNext().all { (a, b) -> a < b })
-
-        val amdCpuLadder = listOf(
-            Product.R5_5600, Product.R5_7500F, Product.R7_5700X3D,
-            Product.R7_7800X3D, Product.R7_9800X3D, Product.R9_9950X,
-        ).map(::cpuScore)
-        assertTrue(amdCpuLadder.zipWithNext().all { (a, b) -> a < b })
-
-        val gpuLadder = listOf(
-            Product.Rx6600, Product.Rtx3060, Product.Rx7600, Product.Rtx4060,
-            Product.Rx7700Xt, Product.Rx7800Xt, Product.Rtx4070Super,
-            Product.RogRtx4070TiWhite, Product.Rx9070Xt, Product.Rx7900Xtx,
-            Product.Rtx5080, Product.Rtx5090,
-        ).map(::gpuScore)
-        assertTrue(gpuLadder.zipWithNext().all { (a, b) -> a < b })
-    }
-
-    @Test
-    fun ranksMemoryAndStorageTiersByRealPerformance() {
-        fun ramScore(ram: Product) = build(ram = ram).runHardwareBenchmark().section(BenchmarkTest.Memory).score
-        val ramLadder = listOf(
-            Product.SamsungDdr4_8G_2666,
-            Product.HynixDdr4_8G_3200,
-            Product.SamsungDdr4_16G_3200,
-            Product.HynixDdr4_16G_3600,
-            Product.SamsungDdr5_16G_4800,
-            Product.SamsungDdr5_16G_5600,
-            Product.HynixDdr5_16G_6000,
-            Product.HynixDdr5_32G_6400,
-            Product.HynixDdr5_32G_7200,
-        ).map(::ramScore)
-        assertTrue(ramLadder.zipWithNext().all { (a, b) -> a < b })
-
+    fun ranksDualBrandCpusGpusRamAndStorageStrictlyAlternating() {
+        fun cpuScore(cpu: Product) = build(cpu = cpu).runHardwareBenchmark(random = null).section(BenchmarkTest.Processor).score
+        fun gpuScore(gpu: Product) = build(gpu = gpu).runHardwareBenchmark(random = null).section(BenchmarkTest.Graphics).score
+        fun ramScore(ram: Product) = build(ram = ram).runHardwareBenchmark(random = null).section(BenchmarkTest.Memory).score
         fun diskScore(disk: Product): Int {
-            val base = RepairSession()
+            val base = RepairSession(balance = 120_000)
                 .mount(Product.Frame4000D)
                 .mount(Product.RogZ790A)
                 .mount(Product.I7_13700K)
                 .applyPasteToMountedCpu()
-                .mount(Product.CoolerAio360Black)
+                .mount(Product.CoolerLt720)
                 .mount(Product.Focus850White)
                 .mount(Product.BoardLead)
                 .mount(Product.RogRtx4070TiWhite)
                 .mount(Product.VideoLead)
-                .mount(Product.VengeanceRgbWhite)
+                .mount(Product.HynixDdr5_16G_5600)
                 .mount(disk)
             val wired = if (disk.slot == ComputerPart.HardDrive) base.mount(Product.DriveLead) else base
-            return wired.finishInstallation(disk.slot).runHardwareBenchmark().section(BenchmarkTest.Storage).score
+            return wired.finishInstallation(disk.slot).runHardwareBenchmark(random = null).section(BenchmarkTest.Storage).score
         }
-        val storageLadder = listOf(
-            Product.WdBlueHdd_2T,
-            Product.WdBlackHdd_4T,
-            Product.Samsung870Evo_1T,
-            Product.WdSn580_1T,
-            Product.Samsung990Evo_1T,
-            Product.WdSn770_1T,
-            Product.WdSn850x_2T,
-            Product.Pro990_2T,
-        ).map(::diskScore)
-        assertTrue(storageLadder.zipWithNext().all { (a, b) -> a < b })
+
+        val cpus = Product.entries.filter { it.category == ShopCategory.Cpu }
+        assertEquals(12, cpus.size)
+        val cpuScores = cpus.map(::cpuScore)
+        assertEquals(listOf(6000, 8000, 10000, 12000, 14000, 16000, 18000, 20000, 22000, 24000, 26000, 28000), cpuScores)
+        assertTrue(cpus.map { it.price }.zipWithNext().all { (a, b) -> a < b })
+        cpus.forEachIndexed { idx, p ->
+            assertEquals(idx % 2 == 0, p.model.startsWith("AMD"), "CPU $idx must alternate AMD/Intel")
+        }
+
+        val gpus = Product.entries.filter { it.category == ShopCategory.Graphics }
+        assertEquals(12, gpus.size)
+        val gpuScores = gpus.map(::gpuScore)
+        assertEquals(listOf(8000, 10000, 12000, 14000, 17000, 20000, 23000, 26000, 29000, 34000, 40000, 48000), gpuScores)
+        assertTrue(gpus.map { it.price }.zipWithNext().all { (a, b) -> a < b })
+        gpus.forEachIndexed { idx, p ->
+            assertEquals(idx % 2 == 0, p.shopDescription.contains("AMD"), "GPU $idx must alternate AMD/NVIDIA")
+        }
+
+        val rams = Product.entries.filter { it.category == ShopCategory.Ram }
+        assertEquals(10, rams.size)
+        val ramScores = rams.map(::ramScore)
+        assertTrue(ramScores.zipWithNext().all { (a, b) -> a < b })
+        assertTrue(rams.map { it.price }.zipWithNext().all { (a, b) -> a < b })
+        rams.forEachIndexed { idx, p ->
+            assertEquals(idx % 2 == 0, p.model.startsWith("Samsung"), "RAM $idx must alternate Samsung/Hynix")
+        }
+
+        val drives = Product.entries.filter { it.category == ShopCategory.Drives }
+        assertEquals(12, drives.size)
+        val driveScores = drives.map(::diskScore)
+        assertEquals(listOf(610, 943, 1868, 2092, 4202, 4755, 5380, 5836, 6357, 6650, 7087, 7250), driveScores)
+        assertTrue(drives.map { it.price }.zipWithNext().all { (a, b) -> a < b })
+        drives.forEachIndexed { idx, p ->
+            assertEquals(idx % 2 == 0, p.model.startsWith("WD"), "Storage $idx must alternate WD/Samsung")
+        }
+
+        val psus = Product.entries.filter { it.category == ShopCategory.Power }
+        assertEquals(6, psus.size)
+        assertTrue(psus.map { it.spec.powerWatts }.zipWithNext().all { (a, b) -> a < b })
+        assertTrue(psus.map { it.price }.zipWithNext().all { (a, b) -> a < b })
+        psus.forEachIndexed { idx, p ->
+            assertEquals(idx % 2 == 0, p.model.startsWith("Corsair"), "PSU $idx must alternate Corsair/Seasonic")
+        }
+
+        val coolers = Product.entries.filter { it.category == ShopCategory.Cooling }
+        assertEquals(6, coolers.size)
+        assertTrue(coolers.map { it.coolerWatts }.zipWithNext().all { (a, b) -> a < b })
+        assertTrue(coolers.map { it.price }.zipWithNext().all { (a, b) -> a < b })
+        coolers.forEachIndexed { idx, p ->
+            assertEquals(idx % 2 == 0, p.model.startsWith("Thermalright"), "Cooler $idx must alternate Thermalright/DeepCool")
+        }
+    }
+
+    @Test
+    fun benchmarkJitterStaysWithinTwoPointFivePercent() {
+        val pc = build()
+        val exact = pc.runHardwareBenchmark(random = null)
+        val observedOverall = mutableSetOf<Int>()
+        for (seed in 1..40) {
+            val run = pc.runHardwareBenchmark(random = Random(seed))
+            observedOverall += run.score
+            for (test in BenchmarkTest.entries) {
+                val base = exact.section(test).score.toDouble()
+                val actual = run.section(test).score.toDouble()
+                val ratio = actual / base
+                assertTrue(ratio in 0.974..1.026, "Jitter ratio $ratio out of ±2.5% range for $test")
+            }
+        }
+        assertTrue(observedOverall.size > 5, "Benchmark scores should vary across runs")
     }
 
     @Test
@@ -123,39 +147,36 @@ class HardwareBenchmarkTest {
         assertTrue(!underPowered.hasEnoughPower)
         // 2x power penalty: (supplied / required) * 0.5
         val expectedPowerFactor = (underPowered.suppliedPowerWatts.toDouble() / underPowered.requiredPowerWatts) * 0.5
-        assertTrue(kotlin.math.abs(underPowered.powerThrottleRatio - expectedPowerFactor) < 0.001)
+        assertTrue(abs(underPowered.powerThrottleRatio - expectedPowerFactor) < 0.001)
 
-        val high = fullPower.runHardwareBenchmark()
-        val low = underPowered.runHardwareBenchmark()
+        val high = fullPower.runHardwareBenchmark(random = null)
+        val low = underPowered.runHardwareBenchmark(random = null)
         assertEquals(high.score, low.theoreticalScore)
         for (test in BenchmarkTest.entries) {
             val actualRatio = low.section(test).score.toDouble() / high.section(test).score.toDouble()
-            assertTrue(kotlin.math.abs(actualRatio - expectedPowerFactor) < 0.02)
+            assertTrue(abs(actualRatio - expectedPowerFactor) < 0.02)
         }
     }
 
     @Test
     fun appliesSequentialPowerThermalAndDurabilityPenalties() {
-        // Verify smooth durability curve: >=90 -> 1.0, 70 -> 0.9, 50 -> 0.8
         assertEquals(1.0, durabilityBenchmarkFactor(100))
         assertEquals(1.0, durabilityBenchmarkFactor(90))
-        assertTrue(kotlin.math.abs(durabilityBenchmarkFactor(70) - 0.9) < 0.001)
+        assertTrue(abs(durabilityBenchmarkFactor(70) - 0.9) < 0.001)
         assertEquals(0.8, durabilityBenchmarkFactor(50))
 
-        // Combine under-power + under-cooling + 50-durability CPU
-        val baseline = build(cpu = Product.I9_14900K, gpu = Product.Rtx5090, psu = Product.Psu1200Plat, cooler = Product.CoolerAio360Black)
+        val baseline = build(cpu = Product.I9_14900K, gpu = Product.Rtx5090, psu = Product.Psu1200Plat, cooler = Product.CoolerLt720)
         val stressedBase = build(cpu = Product.I9_14900K, gpu = Product.Rtx5090, psu = Product.Psu500Bronze, cooler = Product.CoolerAx120)
         val wornCpu = stressedBase.parts.getValue(ComputerPart.Processor).copy(durability = 50)
         val stressed = stressedBase.copy(parts = stressedBase.parts + (ComputerPart.Processor to wornCpu))
 
-        val highCpu = baseline.runHardwareBenchmark().section(BenchmarkTest.Processor).score
-        val lowSection = stressed.runHardwareBenchmark().section(BenchmarkTest.Processor)
+        val highCpu = baseline.runHardwareBenchmark(random = null).section(BenchmarkTest.Processor).score
+        val lowSection = stressed.runHardwareBenchmark(random = null).section(BenchmarkTest.Processor)
         assertEquals(highCpu, lowSection.theoreticalScore)
         val expectedCombined = stressed.powerThrottleRatio * stressed.thermalThrottleRatio * 0.8
         val actualCombined = lowSection.score.toDouble() / highCpu.toDouble()
-        assertTrue(kotlin.math.abs(actualCombined - expectedCombined) < 0.02)
+        assertTrue(abs(actualCombined - expectedCombined) < 0.02)
 
-        // Verify inventory dependency ordering
         val ordered = listOf(
             ComputerPart.Chassis, ComputerPart.Motherboard, ComputerPart.Processor, ComputerPart.Cooler,
             ComputerPart.MemoryLeft, ComputerPart.SolidStateDrive, ComputerPart.PowerSupply,
@@ -168,11 +189,11 @@ class HardwareBenchmarkTest {
     private fun build(
         cpu: Product = Product.I7_13700K,
         gpu: Product = Product.RogRtx4070TiWhite,
-        ram: Product = Product.VengeanceRgbWhite,
+        ram: Product = Product.HynixDdr5_16G_5600,
         psu: Product = Product.Focus850White,
-        cooler: Product = Product.CoolerAio360Black,
+        cooler: Product = Product.CoolerLt720,
     ): RepairSession {
-        return RepairSession()
+        return RepairSession(balance = 120_000)
             .mount(Product.Frame4000D)
             .mount(Product.RogZ790A)
             .mount(cpu)

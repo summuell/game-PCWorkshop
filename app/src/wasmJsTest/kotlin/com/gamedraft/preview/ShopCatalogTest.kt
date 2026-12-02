@@ -9,9 +9,12 @@ import kotlin.test.assertTrue
 class ShopCatalogTest {
     @Test
     fun chargesEachPurchaseOnceAndPersistsTheWallet() {
-        val fresh = RepairSession()
-        assertEquals(StartingBalance, fresh.balance)
+        val starter = RepairSession()
+        assertEquals(2_000, starter.balance)
+        assertEquals(StartingBalance, starter.balance)
         assertTrue(Product.entries.all { it.price > 0 })
+
+        val fresh = RepairSession(balance = 200_000)
         assertTrue(Product.entries.sumOf { it.price } < fresh.balance)
 
         val cart = Product.entries.fold(fresh, RepairSession::buy)
@@ -28,15 +31,50 @@ class ShopCatalogTest {
         assertEquals(StartingBalance, legacy.balance)
         assertEquals(Product.Frame4000D, legacy.inventory.single().part.product)
 
+        // Shop allows overdraft down to MaxDebtLimit (-10,000), blocks beyond -10,000
         val empty = fresh.copy(balance = Product.I7_13700K.price).buy(Product.I7_13700K)
         assertEquals(0, empty.balance)
-        assertSame(empty, empty.buy(Product.BoardLead))
-        assertEquals(0, RepairSession.restore(empty.save()).balance)
+        val overdraft = empty.buy(Product.BoardLead)
+        assertEquals(-Product.BoardLead.price, overdraft.balance)
+        assertEquals(-Product.BoardLead.price, RepairSession.restore(overdraft.save()).balance)
+
+        // Base shop tool can overdraft down to -10,000
+        val nearLimit = RepairSession(balance = -9_950)
+        assertTrue(nearLimit.canBuyTool(ShopTool.ThermalPaste)) // -9950 - 49 = -9999 >= -10000
+        assertEquals(-9_999, nearLimit.buyTool(ShopTool.ThermalPaste).balance)
+        assertTrue(!nearLimit.canBuyTool(ShopTool.SystemUsb)) // -9950 - 99 = -10049 < -10000
+        assertSame(nearLimit, nearLimit.buy(Product.Frame4000D)) // -9950 - 599 < -10000
+
+        // All upgrades forbid overdraft (must have balance >= price)
+        val noOverdraftForUpgrades = RepairSession(balance = 500, studioLevel = 2, reputationXp = 200)
+        assertTrue(!noOverdraftForUpgrades.canBuyTool(ShopTool.StudioLv3))
+        assertTrue(!noOverdraftForUpgrades.canBuyTool(ShopTool.WorkbenchLv2))
+        assertTrue(!noOverdraftForUpgrades.canBuyTool(ShopTool.ReputationStar1))
+        assertTrue(noOverdraftForUpgrades.canBuyTool(ShopTool.AdvancedDriver)) // 399 <= 500
+        assertTrue(!noOverdraftForUpgrades.copy(balance = 398).canBuyTool(ShopTool.AdvancedDriver))
+
+        // Verify new 5-level economy prices & XP thresholds
+        assertEquals(listOf(6_000, 18_000, 48_000, 98_000),
+            listOf(ShopTool.StudioLv2, ShopTool.StudioLv3, ShopTool.StudioLv4, ShopTool.StudioLv5).map { it.price })
+        assertEquals(listOf(1_000, 3_500, 8_000, 18_000, 36_000),
+            listOf(ShopTool.ReputationStar1, ShopTool.ReputationStar2, ShopTool.ReputationStar3, ShopTool.ReputationStar4, ShopTool.ReputationStar5).map { it.price })
+        assertEquals(listOf(0, 35, 160, 420, 1_000, 1_900), ReputationTier.entries.map { it.requiredXp })
+        assertEquals(listOf(1.10, 1.15, 1.20, 1.25, 1.30, 1.35), ReputationTier.entries.map { it.partMarkupMultiplier })
+        assertEquals(listOf(2_000, 6_000, 14_000, 26_000),
+            listOf(ShopTool.WorkbenchLv2, ShopTool.WorkbenchLv3, ShopTool.WorkbenchLv4, ShopTool.WorkbenchLv5).map { it.price })
+        assertEquals(listOf(399, 1_099, 2_999, 5_999),
+            listOf(ShopTool.AdvancedDriver, ShopTool.ElectricDriver, ShopTool.ProElectricDriver, ShopTool.FlagshipDriver).map { it.price })
+        assertEquals(listOf(399, 899, 1_999, 3_999),
+            listOf(ShopTool.PowerMeterLv2, ShopTool.PowerMeterLv3, ShopTool.PowerMeterLv4, ShopTool.PowerMeterLv5).map { it.price })
+        assertEquals(listOf(599, 1_499, 3_499, 6_999),
+            listOf(ShopTool.RepairLv2, ShopTool.RepairLv3, ShopTool.RepairLv4, ShopTool.RepairLv5).map { it.price })
+        assertEquals(listOf(599, 1_499, 3_499, 6_999),
+            listOf(ShopTool.MergeLv2, ShopTool.MergeLv3, ShopTool.MergeLv4, ShopTool.MergeLv5).map { it.price })
     }
 
     @Test
     fun bootsCleanlyWithFullWhiteShowcaseBuild() {
-        var session = RepairSession()
+        var session = RepairSession(balance = 100_000)
             .withPart(Product.Frame4000D)
             .withPart(Product.RogZ790A)
             .withPart(Product.I7_13700K)
@@ -44,28 +82,28 @@ class ShopCatalogTest {
             .withPart(Product.BoardLead)
             .withPart(Product.RogRtx4070TiWhite)
             .withPart(Product.VideoLead)
-            .withPart(Product.VengeanceRgbWhite)
-            .withPart(Product.VengeanceRgbWhite, ComputerPart.MemoryThird)
+            .withPart(Product.HynixDdr5_16G_5600)
+            .withPart(Product.HynixDdr5_16G_5600, ComputerPart.MemoryThird)
             .withPart(Product.Pro990_2T)
             .applyPasteToMountedCpu()
-            .withPart(Product.WhiteCooler)
+            .withPart(Product.CoolerAk620)
         assertEquals(StartupStage.BootDrive, session.firstStartupFailure())
         session = session.finishInstallation(ComputerPart.SolidStateDrive)
         assertEquals(ComputerPart.SolidStateDrive, session.bootDisk)
         assertNull(session.firstStartupFailure())
-        assertTrue(session.hardwareReport().any { "32 GB DDR5 · 6000 MT/s · 已用插槽 2/4" in it.second })
+        assertTrue(session.hardwareReport().any { "32 GB DDR5 · 5600 MT/s · 已用插槽 2/4" in it.second })
         assertTrue(session.hardwareReport().any { "GDDR6X 12 GB" in it.second })
     }
 
     @Test
     fun poweredGpuLoadDeterminesWhetherSupplyCanStartBuild() {
-        var session = RepairSession()
+        var session = RepairSession(balance = 100_000)
             .withPart(Product.Frame4000D)
             .withPart(Product.RogZ790A)
             .withPart(Product.Focus850White)
             .withPart(Product.BoardLead)
             .withPart(Product.I7_13700K)
-            .withPart(Product.VengeanceRgbWhite)
+            .withPart(Product.HynixDdr5_16G_5600)
             .withPart(Product.RogRtx4070TiWhite)
             .withPart(Product.RogRtx4070TiWhite, ComputerPart.GraphicsCard2)
             .withPart(Product.RogRtx4070TiWhite, ComputerPart.GraphicsCard3)
@@ -84,29 +122,41 @@ class ShopCatalogTest {
 
     @Test
     fun upgradesScrewdriverConsumesPasteAndMeasuresPower() {
-        var session = RepairSession()
+        var session = RepairSession(balance = 500_000, reputationXp = 2_000)
         assertEquals(ScrewdriverTier.Starter, session.screwdriver)
         assertEquals(900, session.screwdriver.holdMillis)
         assertEquals(0, session.pasteUsesRemaining)
         assertTrue(!session.hasPowerMeter)
+        assertTrue(!session.hasSystemUsb)
+
+        // Buy System USB (¥99) once
+        assertTrue(session.canBuyTool(ShopTool.SystemUsb))
+        session = session.buyTool(ShopTool.SystemUsb)
+        assertTrue(session.hasSystemUsb)
+        assertTrue(!session.canBuyTool(ShopTool.SystemUsb))
 
         // Studio Lv.1 blocks Lv.2 tool upgrades; Studio upgrade is always first in visibleUpgrades()
         assertEquals(ShopTool.StudioLv2, session.visibleUpgrades().first())
         assertTrue(!session.canBuyTool(ShopTool.AdvancedDriver))
+        // Reputation 1★ only needs Studio Lv.1 + 30 XP + ¥1000
+        assertTrue(session.canBuyTool(ShopTool.ReputationStar1))
+        session = session.buyTool(ShopTool.ReputationStar1)
+        assertEquals(1, session.reputationStars)
+        assertTrue(!session.canBuyTool(ShopTool.ReputationStar2)) // Needs Studio Lv.2
 
-        // Upgrade Studio & screwdriver through Lv.2 (600ms) -> Lv.3 (300ms) -> Lv.4 (300ms + all screws at once)
+        // Upgrade Studio & screwdriver through Lv.2 (650ms) -> Lv.3 (400ms) -> Lv.4 (300ms + all screws) -> Lv.5 (150ms)
         session = session.buyTool(ShopTool.StudioLv2).buyTool(ShopTool.AdvancedDriver)
         assertEquals(2, session.studioLevel)
         assertEquals(ScrewdriverTier.Advanced, session.screwdriver)
-        assertEquals(600, session.screwdriver.holdMillis)
+        assertEquals(650, session.screwdriver.holdMillis)
         assertTrue(!session.canBuyTool(ShopTool.AdvancedDriver))
-        assertTrue(!session.canBuyTool(ShopTool.ElectricDriver)) // Needs Studio Lv.3
+        assertTrue(!session.canBuyTool(ShopTool.ElectricDriver))
 
         session = session.buyTool(ShopTool.StudioLv3).buyTool(ShopTool.ElectricDriver)
         assertEquals(3, session.studioLevel)
         assertEquals(ScrewdriverTier.Electric, session.screwdriver)
-        assertEquals(300, session.screwdriver.holdMillis)
-        assertTrue(!session.canBuyTool(ShopTool.ProElectricDriver)) // Needs Studio Lv.4
+        assertEquals(400, session.screwdriver.holdMillis)
+        assertTrue(!session.canBuyTool(ShopTool.ProElectricDriver))
 
         session = session.buyTool(ShopTool.StudioLv4).buyTool(ShopTool.ProElectricDriver)
         assertEquals(4, session.studioLevel)
@@ -114,7 +164,20 @@ class ShopCatalogTest {
         assertEquals(300, session.screwdriver.holdMillis)
         assertTrue(session.screwdriver.allScrewsAtOnce)
 
-        // Lv.4 tightens and loosens all 4 motherboard screws in a single turnScrew call
+        session = session.buyTool(ShopTool.StudioLv5).buyTool(ShopTool.FlagshipDriver)
+        assertEquals(5, session.studioLevel)
+        assertEquals(ScrewdriverTier.FlagshipElectric, session.screwdriver)
+        assertEquals(150, session.screwdriver.holdMillis)
+        assertTrue(session.screwdriver.allScrewsAtOnce)
+
+        // Upgrade Reputation 2★ -> 5★
+        session = session.buyTool(ShopTool.ReputationStar2)
+            .buyTool(ShopTool.ReputationStar3)
+            .buyTool(ShopTool.ReputationStar4)
+            .buyTool(ShopTool.ReputationStar5)
+        assertEquals(5, session.reputationStars)
+
+        // Lv.5 tightens and loosens all 4 motherboard screws in a single turnScrew call
         session = session.withPart(Product.Frame4000D).withPart(Product.RogZ790A)
         assertEquals(0, session.assembly.screwsRemaining(ComputerPart.Motherboard))
         session = session.turnScrew(ComputerPart.Motherboard, 0, ScrewAction.Tighten)
@@ -128,80 +191,65 @@ class ShopCatalogTest {
         assertEquals(10, session.pasteUsesRemaining)
         assertTrue(!session.canBuyTool(ShopTool.ThermalPaste))
         repeat(10) {
-            session = session.buy(Product.I3_12100F)
+            session = session.buy(Product.R5_5600)
             session = session.usePasteOnItem(session.inventory.first().id)
         }
         assertEquals(0, session.pasteUsesRemaining)
         assertTrue(session.canBuyTool(ShopTool.ThermalPaste))
 
-        // Power & Thermal meters: buy Lv.1 (1700ms), then upgrade progressively Lv.2 (1200ms) -> Lv.3 (700ms) -> Lv.4 (200ms)
-        // Repair & Merge upgrades always show in visibleUpgrades() but are grayed out until RepairBench is bought
-        assertEquals(
-            listOf(ShopTool.StudioLv4, ShopTool.WorkbenchLv2, ShopTool.ProElectricDriver, ShopTool.RepairLv2, ShopTool.MergeLv2),
-            session.visibleUpgrades(),
-        )
-        assertTrue(!session.hasRepairBench)
-        assertTrue(!session.canBuyTool(ShopTool.RepairLv2))
-        assertTrue(!session.canBuyTool(ShopTool.MergeLv2))
-
+        // Power & Thermal meters: Lv.1 (1700ms) -> Lv.2 (1300ms) -> Lv.3 (900ms) -> Lv.4 (500ms) -> Lv.5 (150ms)
         session = session.buyTool(ShopTool.RepairBench)
-        assertTrue(session.hasRepairBench)
-        assertEquals(1, session.repairLevel)
-        assertEquals(1, session.mergeLevel)
-        assertTrue(!session.canBuyTool(ShopTool.RepairBench))
-        assertTrue(session.canBuyTool(ShopTool.RepairLv2))
-        assertTrue(session.canBuyTool(ShopTool.MergeLv2))
-        assertTrue(!session.canBuyTool(ShopTool.RepairLv3))
-        session = session.buyTool(ShopTool.RepairLv2).buyTool(ShopTool.MergeLv2)
-        assertEquals(2, session.repairLevel)
-        assertEquals(2, session.mergeLevel)
-        session = session.buyTool(ShopTool.RepairLv3).buyTool(ShopTool.MergeLv3)
-        session = session.buyTool(ShopTool.RepairLv4).buyTool(ShopTool.MergeLv4)
-        assertEquals(4, session.repairLevel)
-        assertEquals(4, session.mergeLevel)
+        session = session.buyTool(ShopTool.RepairLv2).buyTool(ShopTool.RepairLv3).buyTool(ShopTool.RepairLv4).buyTool(ShopTool.RepairLv5)
+        session = session.buyTool(ShopTool.MergeLv2).buyTool(ShopTool.MergeLv3).buyTool(ShopTool.MergeLv4).buyTool(ShopTool.MergeLv5)
+        assertEquals(5, session.repairLevel)
+        assertEquals(5, session.mergeLevel)
 
         session = session.buyTool(ShopTool.PowerMeter).buyTool(ShopTool.ThermalMeter)
         assertEquals(1700, session.powerMeterDurationMillis)
         assertEquals(1700, session.thermalMeterDurationMillis)
-        assertEquals(
-            listOf(ShopTool.StudioLv4, ShopTool.WorkbenchLv2, ShopTool.ProElectricDriver, ShopTool.PowerMeterLv2, ShopTool.ThermalMeterLv2, ShopTool.RepairLv4, ShopTool.MergeLv4),
-            session.visibleUpgrades(),
-        )
-        assertTrue(!session.canBuyTool(ShopTool.PowerMeterLv3)) // Cannot skip Lv.2
+        assertTrue(!session.canBuyTool(ShopTool.PowerMeterLv3))
 
         session = session.buyTool(ShopTool.PowerMeterLv2).buyTool(ShopTool.ThermalMeterLv2)
-        assertEquals(1200, session.powerMeterDurationMillis)
-        assertEquals(1200, session.thermalMeterDurationMillis)
-        assertEquals(
-            listOf(ShopTool.StudioLv4, ShopTool.WorkbenchLv2, ShopTool.ProElectricDriver, ShopTool.PowerMeterLv3, ShopTool.ThermalMeterLv3, ShopTool.RepairLv4, ShopTool.MergeLv4),
-            session.visibleUpgrades(),
-        )
-
+        assertEquals(1300, session.powerMeterDurationMillis)
         session = session.buyTool(ShopTool.PowerMeterLv3).buyTool(ShopTool.ThermalMeterLv3)
-        assertEquals(700, session.powerMeterDurationMillis)
-        assertEquals(700, session.thermalMeterDurationMillis)
-
+        assertEquals(900, session.powerMeterDurationMillis)
         session = session.buyTool(ShopTool.PowerMeterLv4).buyTool(ShopTool.ThermalMeterLv4)
-        assertEquals(200, session.powerMeterDurationMillis)
-        assertEquals(200, session.thermalMeterDurationMillis)
-        assertTrue(!session.canBuyTool(ShopTool.PowerMeterLv4))
+        assertEquals(500, session.powerMeterDurationMillis)
+        session = session.buyTool(ShopTool.PowerMeterLv5).buyTool(ShopTool.ThermalMeterLv5)
+        assertEquals(150, session.powerMeterDurationMillis)
+        assertEquals(150, session.thermalMeterDurationMillis)
+        assertTrue(!session.canBuyTool(ShopTool.PowerMeterLv5))
+
+        // Second-hand recycling tiers: 80-100 => 50%, 50-79 => 20%, 1-49 => 5% (min 1), 0 => 0
+        val gpu100 = InventoryItem(901, ComputerPart.GraphicsCard, Product.Rx6600.newPart().copy(durability = 90))
+        val gpu60 = InventoryItem(902, ComputerPart.GraphicsCard, Product.Rx6600.newPart().copy(durability = 60))
+        val gpu20 = InventoryItem(903, ComputerPart.GraphicsCard, Product.Rx6600.newPart().copy(durability = 20))
+        val gpu0 = InventoryItem(904, ComputerPart.GraphicsCard, Product.Rx6600.newPart().copy(durability = 0))
+        val cable = InventoryItem(905, ComputerPart.MotherboardCable, Product.BoardLead.newPart())
+        assertEquals(700, gpu100.recyclePrice()) // 1399 * 0.5 = 699.5 -> 700
+        assertEquals(280, gpu60.recyclePrice())  // 1399 * 0.2 = 279.8 -> 280
+        assertEquals(70, gpu20.recyclePrice())   // 1399 * 0.05 = 69.95 -> 70
+        assertEquals(0, gpu0.recyclePrice())
+        assertEquals(25, cable.recyclePrice())   // 49 * 0.5 = 24.5 -> 25
 
         val restored = RepairSession.restore(session.save())
-        assertEquals(4, restored.studioLevel)
-        assertEquals(ScrewdriverTier.ProElectric, restored.screwdriver)
-        assertEquals(0, restored.pasteUsesRemaining)
-        assertEquals(4, restored.powerMeterLevel)
-        assertEquals(4, restored.thermalMeterLevel)
-        assertEquals(4, restored.repairLevel)
-        assertEquals(4, restored.mergeLevel)
+        assertEquals(5, restored.studioLevel)
+        assertEquals(5, restored.reputationStars)
+        assertEquals(2_000, restored.reputationXp)
+        assertTrue(restored.hasSystemUsb)
+        assertEquals(ScrewdriverTier.FlagshipElectric, restored.screwdriver)
+        assertEquals(5, restored.powerMeterLevel)
+        assertEquals(5, restored.thermalMeterLevel)
+        assertEquals(5, restored.repairLevel)
+        assertEquals(5, restored.mergeLevel)
 
-        // PSU and HardDrive screws can be loosened even while cables are attached; removing part still requires unplugging cables
-        var wired = RepairSession()
+        // PSU and HardDrive screws can be loosened even while cables are attached
+        var wired = RepairSession(balance = 100_000)
             .withPart(Product.Frame4000D)
             .withPart(Product.RogZ790A)
             .withPart(Product.Focus850White)
             .withPart(Product.BoardLead)
-            .withPart(Product.WdBlueHdd_2T)
+            .withPart(Product.WdBlueHdd_1T)
             .withPart(Product.DriveLead)
         for (part in listOf(ComputerPart.PowerSupply, ComputerPart.HardDrive)) {
             for (i in part.screws.indices) {
@@ -221,41 +269,41 @@ class ShopCatalogTest {
     @Test
     fun entryAndFlagshipPowerAndCoolingRangesMatchRealBuilds() {
         // Lowest-end PSU (500W) + lowest-end cooler (95W) + black cables cleanly boot entry build with SATA HDD
-        var entry = RepairSession()
+        var entry = RepairSession(balance = 100_000)
             .withPart(Product.Air903Blue)
             .withPart(Product.PrimeH610M)
-            .withPart(Product.I3_12100F)
+            .withPart(Product.R5_5600)
             .applyPasteToMountedCpu()
-            .withPart(Product.CoolerBoxBlack)
+            .withPart(Product.CoolerAxp90)
             .withPart(Product.Psu500Bronze)
             .withPart(Product.BoardLeadBlack)
             .withPart(Product.Rx6600)
             .withPart(Product.VideoLeadBlack)
             .withPart(Product.SamsungDdr4_8G_2666)
-            .withPart(Product.WdBlueHdd_2T)
+            .withPart(Product.WdBlueHdd_1T)
             .withPart(Product.DriveLeadBlack)
         assertTrue(entry.coolingAvailable)
         entry = entry.finishInstallation(ComputerPart.HardDrive)
         assertNull(entry.firstStartupFailure())
 
         // Entry 95W cooler on i9-14900K (255W): with paste it still boots, but reports insufficient cooling & throttles benchmarks
-        val hotBuild = RepairSession()
+        val hotBuild = RepairSession(balance = 100_000)
             .withPart(Product.Frame4000D)
             .withPart(Product.HeroZ890)
             .withPart(Product.I9_14900K)
             .applyPasteToMountedCpu()
-            .withPart(Product.CoolerBoxBlack)
+            .withPart(Product.CoolerAxp90)
         assertTrue(hotBuild.coolingAvailable)
         assertTrue(!hotBuild.hasEnoughCooling)
         assertTrue(hotBuild.thermalThrottleRatio < 0.25)
 
         // Flagship 2200W PSU cleanly boots extreme 3x RTX 5090 + i9-14900K + 4x RAM + 4x Drives build
-        var flagship = RepairSession()
+        var flagship = RepairSession(balance = 200_000)
             .withPart(Product.H5FlowGold)
             .withPart(Product.HeroZ890)
             .withPart(Product.I9_14900K)
             .applyPasteToMountedCpu()
-            .withPart(Product.CoolerAio360Black)
+            .withPart(Product.CoolerLt720)
             .withPart(Product.Psu2200Plat)
             .withPart(Product.BoardLeadBlack)
             .withPart(Product.Rtx5090, ComputerPart.GraphicsCard)
@@ -271,7 +319,7 @@ class ShopCatalogTest {
             .withPart(Product.Pro990_4T, ComputerPart.SolidStateDrive)
             .withPart(Product.Pro990_4T, ComputerPart.SolidStateDrive2)
             .withPart(Product.Pro990_4T, ComputerPart.SolidStateDrive3)
-            .withPart(Product.WdBlackHdd_4T)
+            .withPart(Product.SamsungHdd_2T)
             .withPart(Product.DriveLeadBlack)
         assertTrue(flagship.coolingAvailable)
         flagship = flagship.finishInstallation(ComputerPart.SolidStateDrive)

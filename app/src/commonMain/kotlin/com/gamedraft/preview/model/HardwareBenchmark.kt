@@ -1,12 +1,61 @@
 package com.gamedraft.preview
 
 import kotlin.math.roundToInt
+import kotlin.random.Random
 
 internal enum class BenchmarkTest(val label: String, val workload: String, val samples: Int, val weight: Int) {
     Processor("处理器", "单核与多核渲染", 32, 30),
     Graphics("显卡", "3D 场景渲染", 38, 35),
     Memory("内存", "带宽与延迟测试", 24, 20),
     Storage("存储", "顺序读取与随机访问", 30, 15),
+}
+
+internal data class BenchmarkRecord(
+    val bestOverall: Int = 0,
+    val bestProcessor: Int = 0,
+    val bestGraphics: Int = 0,
+    val bestMemory: Int = 0,
+    val bestStorage: Int = 0,
+) {
+    val hasRun: Boolean
+        get() = bestOverall > 0 || bestProcessor > 0 || bestGraphics > 0 || bestMemory > 0 || bestStorage > 0
+
+    fun mergeWith(report: BenchmarkReport): BenchmarkRecord {
+        val cpu = report.sections.firstOrNull { it.test == BenchmarkTest.Processor }?.score ?: 0
+        val gpu = report.sections.firstOrNull { it.test == BenchmarkTest.Graphics }?.score ?: 0
+        val mem = report.sections.firstOrNull { it.test == BenchmarkTest.Memory }?.score ?: 0
+        val sto = report.sections.firstOrNull { it.test == BenchmarkTest.Storage }?.score ?: 0
+        return BenchmarkRecord(
+            bestOverall = maxOf(bestOverall, report.score),
+            bestProcessor = maxOf(bestProcessor, cpu),
+            bestGraphics = maxOf(bestGraphics, gpu),
+            bestMemory = maxOf(bestMemory, mem),
+            bestStorage = maxOf(bestStorage, sto),
+        )
+    }
+
+    fun scoreFor(metric: BenchmarkMetric): Int = when (metric) {
+        BenchmarkMetric.Overall -> bestOverall
+        BenchmarkMetric.Processor -> bestProcessor
+        BenchmarkMetric.Graphics -> bestGraphics
+        BenchmarkMetric.Memory -> bestMemory
+        BenchmarkMetric.Storage -> bestStorage
+    }
+
+    fun encode(): String = "$bestOverall,$bestProcessor,$bestGraphics,$bestMemory,$bestStorage"
+
+    companion object {
+        fun decode(raw: String): BenchmarkRecord? {
+            val segs = raw.split(',')
+            if (segs.size < 5) return null
+            val o = segs[0].toIntOrNull() ?: return null
+            val p = segs[1].toIntOrNull() ?: return null
+            val g = segs[2].toIntOrNull() ?: return null
+            val m = segs[3].toIntOrNull() ?: return null
+            val s = segs[4].toIntOrNull() ?: return null
+            return BenchmarkRecord(o, p, g, m, s).takeIf { it.hasRun }
+        }
+    }
 }
 
 internal data class DeviceBenchmark(
@@ -34,45 +83,49 @@ internal fun durabilityBenchmarkFactor(durability: Int): Double = when {
     else -> 0.8 + (durability - 50) * (0.2 / 40.0)
 }
 
-internal fun RepairSession.runHardwareBenchmark(): BenchmarkReport {
+internal fun RepairSession.runHardwareBenchmark(random: Random? = Random.Default): BenchmarkReport {
     val powerFactor = powerThrottleRatio
     val thermalFactor = thermalThrottleRatio
-    // Apply sequentially: theoretical -> power penalty -> thermal penalty -> durability factor
-    fun applyPenalties(raw: Int, durability: Int): Int {
+    fun nextJitter(): Double = if (random != null) 0.975 + random.nextDouble() * 0.05 else 1.0
+    // Apply sequentially: theoretical -> power penalty -> thermal penalty -> durability factor -> optional ±2.5% jitter
+    fun applyPenalties(raw: Int, durability: Int, jitter: Double): Int {
         val afterPower = raw * powerFactor
         val afterThermal = afterPower * thermalFactor
-        return (afterThermal * durabilityBenchmarkFactor(durability)).roundToInt()
+        return (afterThermal * durabilityBenchmarkFactor(durability) * jitter).roundToInt()
     }
-    fun applyPenaltiesFactor(raw: Int, durabilityFactor: Double): Int {
+    fun applyPenaltiesFactor(raw: Int, durabilityFactor: Double, jitter: Double): Int {
         val afterPower = raw * powerFactor
         val afterThermal = afterPower * thermalFactor
-        return (afterThermal * durabilityFactor).roundToInt()
+        return (afterThermal * durabilityFactor * jitter).roundToInt()
     }
 
+    val cpuJitter = nextJitter()
     val cpu = detectedPart(ComputerPart.Processor)
     val cpuResult = cpu?.let {
         val (single, multi) = cpuCoreScores(it.product)
         val theoretical = staticCpuScore(it.product)
-        val adjSingle = applyPenalties(single, it.durability)
-        val adjMulti = applyPenalties(multi, it.durability)
+        val adjSingle = applyPenalties(single, it.durability, cpuJitter)
+        val adjMulti = applyPenalties(multi, it.durability, cpuJitter)
         DeviceBenchmark(
             it.product?.model ?: ComputerPart.Processor.label,
             "单核 $adjSingle · 多核 $adjMulti",
-            applyPenalties(theoretical, it.durability),
+            applyPenalties(theoretical, it.durability, cpuJitter),
             theoretical,
         )
     }
 
+    val gpuJitter = nextJitter()
     val graphics = ComputerPart.graphicsSlots.mapIndexedNotNull { index, slot ->
         if (!assembly.isInstalled(slot)) return@mapIndexedNotNull null
         val card = parts[slot] ?: return@mapIndexedNotNull null
         val raw = if (graphicsPowered(index)) graphicsScore(card) else null
-        val score = raw?.let { applyPenalties(it, card.durability) }
+        val score = raw?.let { applyPenalties(it, card.durability, gpuJitter) }
         val vram = graphicsMemoryGb(card)
         val details = listOfNotNull(slot.socketName, if (vram > 0) "$vram GB" else null).joinToString(" · ")
         DeviceBenchmark(card.product?.model ?: slot.label, details, score, raw)
     }
 
+    val memJitter = nextJitter()
     val memorySlots = ComputerPart.memorySlots.take(boardLayout.dimms)
     val modules = memorySlots.mapNotNull(::detectedPart)
     val capacity = modules.sumOf { it.specification.capacityGb }
@@ -93,12 +146,13 @@ internal fun RepairSession.runHardwareBenchmark(): BenchmarkReport {
         DeviceBenchmark(
             module.product?.model ?: slot.label,
             "${slot.socketName} · $size GB · $rate MT/s",
-            raw?.let { applyPenalties(it, module.durability) },
+            raw?.let { applyPenalties(it, module.durability, memJitter) },
             raw,
         )
     }
     val rawMemorySection = memoryScore(capacity, rate, pairedFraction)
 
+    val storageJitter = nextJitter()
     val detectedDisks = availableDisks
     val systemDisk = bootDisk
     val disks = (ComputerPart.diskSlots + ComputerPart.HardDrive).mapNotNull { slot ->
@@ -110,7 +164,7 @@ internal fun RepairSession.runHardwareBenchmark(): BenchmarkReport {
         slot to DeviceBenchmark(
             drive.product?.model ?: slot.label,
             "$label · ${drive.specification.capacityGb} GB$speed",
-            measured?.let { applyPenalties(it.second, drive.durability) },
+            measured?.let { applyPenalties(it.second, drive.durability, storageJitter) },
             measured?.second,
         )
     }
@@ -133,7 +187,7 @@ internal fun RepairSession.runHardwareBenchmark(): BenchmarkReport {
         ),
         BenchmarkSection(
             BenchmarkTest.Memory,
-            applyPenaltiesFactor(rawMemorySection, memoryDurabilityFactor),
+            applyPenaltiesFactor(rawMemorySection, memoryDurabilityFactor, memJitter),
             memory,
             rawMemorySection,
         ),
@@ -147,19 +201,19 @@ internal fun RepairSession.runHardwareBenchmark(): BenchmarkReport {
 }
 
 internal fun cpuCoreScores(product: Product?): Pair<Int, Int> = when (product) {
-    Product.I3_12100F -> 1650 to 8_400
-    Product.I5_12400F -> 1720 to 12_400
-    Product.I5_13600KF -> 2010 to 24_200
-    Product.I7_13700K -> 2120 to 30_500
-    Product.I7_14700K -> 2210 to 35_600
-    Product.I9_14900K -> 2320 to 40_800
-    Product.R5_5600 -> 1520 to 11_600
-    Product.R5_7500F -> 1880 to 14_600
-    Product.R7_5700X3D -> 1640 to 15_200
-    Product.R7_7800X3D -> 2020 to 20_400
-    Product.R7_9800X3D -> 2280 to 24_800
-    Product.R9_9950X -> 2340 to 44_200
-    else -> 1500 to 12_000
+    Product.R5_5600 -> 1_500 to 9_000        // static = 6,000
+    Product.I5_12400F -> 1_700 to 12_200     // static = 8,000
+    Product.R5_7500F -> 1_900 to 15_400      // static = 10,000
+    Product.I5_13600KF -> 2_010 to 18_660    // static = 12,000
+    Product.R7_5700X3D -> 2_000 to 22_000    // static = 14,000
+    Product.I7_13700K -> 2_110 to 25_260     // static = 16,000
+    Product.R7_7800X3D -> 2_160 to 28_560    // static = 18,000
+    Product.I7_14700K -> 2_210 to 31_860     // static = 20,000
+    Product.R7_9800X3D -> 2_260 to 35_160    // static = 22,000
+    Product.I9_14900K -> 2_310 to 38_460     // static = 24,000
+    Product.R9_9950X -> 2_360 to 41_760      // static = 26,000
+    Product.I9_14900KS -> 2_410 to 45_060    // static = 28,000
+    else -> 1_500 to 9_000
 }
 
 internal fun staticCpuScore(product: Product?): Int {
@@ -184,18 +238,18 @@ internal fun staticStorageSummaryScore(drives: List<Pair<ComputerPart, HardwareP
     drives.maxOfOrNull { (slot, drive) -> storageScore(drive, slot).second } ?: 0
 
 private fun graphicsScore(card: HardwarePart): Int = when (card.product) {
-    Product.Rx6600 -> 8_200
-    Product.Rtx3060 -> 8_900
-    Product.Rx7600 -> 10_600
-    Product.Rtx4060 -> 10_800
-    Product.Rx7700Xt -> 16_900
-    Product.Rx7800Xt -> 19_600
-    Product.Rtx4070Super -> 19_800
-    Product.RogRtx4070TiWhite -> 22_800
-    Product.Rx9070Xt -> 26_400
-    Product.Rx7900Xtx -> 29_800
-    Product.Rtx5080 -> 31_500
-    Product.Rtx5090 -> 48_600
+    Product.Rx6600 -> 8_000
+    Product.Rtx3060 -> 10_000
+    Product.Rx7600 -> 12_000
+    Product.Rtx4060 -> 14_000
+    Product.Rx7700Xt -> 17_000
+    Product.Rtx4070Super -> 20_000
+    Product.Rx7800Xt -> 23_000
+    Product.RogRtx4070TiWhite -> 26_000
+    Product.Rx9070Xt -> 29_000
+    Product.Rtx5080 -> 34_000
+    Product.Rx7900Xtx -> 40_000
+    Product.Rtx5090 -> 48_000
     else -> card.specification.performanceTier.coerceIn(1, 8) * 1150
 }
 
@@ -222,11 +276,12 @@ private fun storageScore(drive: HardwarePart, slot: ComputerPart): Pair<Int, Int
         DriveInterface.SataHdd -> 160
     }
     val read = (minOf(model?.readSpeedMb ?: baseline, readLimit) * 0.93).roundToInt()
+    val capacityBonus = ((drive.specification.capacityGb / 1000.0) * 300.0).roundToInt()
     // SSDs retain an advantage from random I/O even when the sequential read numbers are closer.
     val score = when (connection) {
-        DriveInterface.Nvme -> 1200 + read * 7 / 10
-        DriveInterface.SataSsd -> 750 + read * 2
-        DriveInterface.SataHdd -> 110 + read
+        DriveInterface.Nvme -> 1200 + read * 7 / 10 + capacityBonus
+        DriveInterface.SataSsd -> 750 + read * 2 + capacityBonus
+        DriveInterface.SataHdd -> 110 + read + capacityBonus
     }
     return read to score
 }

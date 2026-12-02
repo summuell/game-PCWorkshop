@@ -246,24 +246,22 @@ internal data class WorkbenchArtwork(
     }
 
     fun spriteFor(product: Product?): ImageBitmap? = when (product) {
-        Product.I3_12100F, Product.I5_12400F, Product.I5_13600KF -> cpuIntelMid
+        Product.I5_12400F, Product.I5_13600KF -> cpuIntelMid
         Product.I7_13700K, Product.I7_14700K -> cpuI7
-        Product.I9_14900K -> cpuIntelI9
+        Product.I9_14900K, Product.I9_14900KS -> cpuIntelI9
         Product.R5_5600, Product.R7_5700X3D -> cpuAmdAm4
         Product.R5_7500F -> cpuAmdAm5
         Product.R7_7800X3D, Product.R7_9800X3D, Product.R9_9950X -> cpuAmdX3d
-        Product.CoolerBoxBlack -> coolerBoxBlack
-        Product.CoolerAx120 -> coolerAx120Black
-        Product.CoolerAk400White -> coolerAk400White
-        Product.WhiteCooler -> coolerWhite
-        Product.CoolerAio240White -> coolerAio240White
-        Product.CoolerD15Black -> coolerD15Black
-        Product.CoolerAio360Black -> coolerAio360Black
-        Product.VengeanceRgbWhite -> ramDdr5White
+        Product.CoolerAxp90 -> coolerBoxBlack
+        Product.CoolerAg400 -> coolerAx120Black
+        Product.CoolerAx120 -> coolerAk400White
+        Product.CoolerAk620 -> coolerWhite
+        Product.CoolerFrozen240 -> coolerAio240White
+        Product.CoolerLt720 -> coolerAio360Black
         Product.SamsungDdr4_8G_2666, Product.SamsungDdr4_16G_3200 -> ramSamsungDdr4
-        Product.SamsungDdr5_16G_4800, Product.SamsungDdr5_16G_5600, Product.SamsungDdr5_32G_5600 -> ramSamsungDdr5
+        Product.SamsungDdr5_16G_4800, Product.SamsungDdr5_32G_6000, Product.SamsungDdr5_32G_6800 -> ramSamsungDdr5
         Product.HynixDdr4_8G_3200, Product.HynixDdr4_16G_3600 -> ramHynixDdr4
-        Product.HynixDdr5_16G_6000, Product.HynixDdr5_32G_6400, Product.HynixDdr5_32G_7200 -> ramHynixDdr5
+        Product.HynixDdr5_16G_5600, Product.HynixDdr5_32G_6400, Product.HynixDdr5_32G_7200 -> ramHynixDdr5
         Product.Rtx3060, Product.Rtx4060 -> gpuNvVentus
         Product.Rtx4070Super -> gpuNvDual
         Product.RogRtx4070TiWhite -> gpuRtx4070White
@@ -273,15 +271,14 @@ internal data class WorkbenchArtwork(
         Product.Rx7700Xt -> gpuAmdPure
         Product.Rx7800Xt, Product.Rx7900Xtx -> gpuAmdNitro
         Product.Rx9070Xt -> gpuAmd9070Xt
-        Product.Samsung990Evo_1T -> ssd990Evo
+        Product.Samsung990Evo_1T, Product.Samsung990EvoPlus_2T -> ssd990Evo
         Product.Pro990_2T, Product.Pro990_4T -> ssd990Pro
         Product.WdSn580_1T -> ssdWdBlue
-        Product.WdSn770_1T, Product.WdSn850x_2T -> ssdWdBlack
-        Product.Samsung870Evo_500G, Product.Samsung870Evo_1T -> sataSamsungEvo
-        Product.Samsung870Qvo_2T -> sataSamsungQvo
-        Product.WdBlueSa510_1T -> sataWdBlue
-        Product.WdBlueHdd_2T -> hddWdBlue
-        Product.WdBlackHdd_4T -> hddWdBlack
+        Product.WdSn770_2T, Product.WdSn850x_2T, Product.WdSn850x_4T -> ssdWdBlack
+        Product.Samsung870Evo_1T -> sataSamsungEvo
+        Product.WdBlueSa510_500G -> sataWdBlue
+        Product.WdBlueHdd_1T -> hddWdBlue
+        Product.SamsungHdd_2T -> hddWdBlack
         Product.Psu500Bronze -> psu500Bronze
         Product.Psu650Gold -> psu650Gold
         Product.Psu750Gold -> psu750Gold
@@ -739,6 +736,15 @@ internal fun ScrewdriverTierThumbnail(tier: ScrewdriverTier, artwork: WorkbenchA
                     bar(15, 11, 3, 2, Amber)
                     bar(16, 17, 5, 5, Amber)
                 }
+                ScrewdriverTier.FlagshipElectric -> {
+                    bar(1, 11, 7, 2, Color(0xFFFFFFFF))
+                    bar(8, 9, 3, 6, Color(0xFFFFD875))
+                    bar(11, 7, 11, 10, Color(0xFF1F2B3A))
+                    bar(12, 8, 9, 8, Color(0xFFFFC95C))
+                    bar(14, 10, 5, 4, Color(0xFF0E1B24))
+                    bar(15, 11, 3, 2, AccentCyan)
+                    bar(16, 17, 5, 5, AccentCyan)
+                }
                 ScrewdriverTier.Starter -> Unit
             }
         }
@@ -779,6 +785,41 @@ internal fun ThermalMeterThumbnail(modifier: Modifier) {
         // Thermometer bulb at bottom
         bar(10, 16, 4, 4, DangerRed)
         bar(11, 17, 2, 2, Amber)
+    }
+}
+
+@Composable
+internal fun SystemUsbThumbnail(modifier: Modifier) {
+    Canvas(modifier) {
+        val u = size.minDimension / 24f
+        fun bar(x: Int, y: Int, w: Int, h: Int, color: Color) =
+            drawRect(color, Offset(x * u, y * u), Size(w * u, h * u))
+        // Metal USB connector
+        bar(8, 2, 8, 6, Color(0xFFC8D4E0))
+        bar(10, 4, 1, 2, Color(0xFF1C2632))
+        bar(13, 4, 1, 2, Color(0xFF1C2632))
+        // Body
+        bar(6, 8, 12, 13, Color(0xFF1E3244))
+        bar(7, 9, 10, 11, AccentCyan)
+        bar(9, 11, 6, 7, Color(0xFF132230))
+        bar(11, 13, 2, 3, Amber)
+    }
+}
+
+@Composable
+internal fun ReputationStarThumbnail(modifier: Modifier) {
+    Canvas(modifier) {
+        val u = size.minDimension / 24f
+        fun bar(x: Int, y: Int, w: Int, h: Int, color: Color) =
+            drawRect(color, Offset(x * u, y * u), Size(w * u, h * u))
+        // Pixel star
+        bar(11, 3, 2, 18, Amber)
+        bar(9, 7, 6, 10, Amber)
+        bar(4, 9, 16, 4, Amber)
+        bar(6, 13, 12, 3, Amber)
+        bar(7, 16, 4, 4, Amber)
+        bar(13, 16, 4, 4, Amber)
+        bar(10, 9, 4, 4, Color(0xFFFFF0C2))
     }
 }
 

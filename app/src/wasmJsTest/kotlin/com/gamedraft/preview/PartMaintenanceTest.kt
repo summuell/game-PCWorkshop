@@ -10,7 +10,7 @@ class PartMaintenanceTest {
     @Test
     fun repairUsesHalfTheDurabilityAndLocksOutZero() {
         val disk = item(1, Product.Pro990_2T, 81).let { it.copy(part = it.part.copy(system = DiskSystem.Reinstalled)) }
-        val locked = RepairSession(inventory = listOf(disk))
+        val locked = RepairSession(balance = 300_000, inventory = listOf(disk))
         assertEquals(0.0, locked.repairChance(disk))
         assertSame(locked, locked.repairPart(1, FixedRoll(0.0)))
 
@@ -26,18 +26,21 @@ class PartMaintenanceTest {
         val restored = GameSave.decode(GameSave("now", failure).encode()).session
         assertSame(restored, restored.repairPart(1, FixedRoll(0.0)))
 
-        // Lv.2 (+20%), Lv.3 (+40%), Lv.4 (+60%, capped at 100%) - requires matching Studio level
+        // Lv.2 (+15%), Lv.3 (+30%), Lv.4 (+45%), Lv.5 (+60%, capped at 100%)
         val halfDurability = item(2, Product.I7_13700K, 50)
         val lv2 = session.buyTool(ShopTool.StudioLv2).buyTool(ShopTool.RepairLv2)
         val lv3 = lv2.buyTool(ShopTool.StudioLv3).buyTool(ShopTool.RepairLv3)
         val lv4 = lv3.buyTool(ShopTool.StudioLv4).buyTool(ShopTool.RepairLv4)
-        assertEquals(45.0, lv2.repairChance(halfDurability))
-        assertEquals(65.0, lv3.repairChance(halfDurability))
-        assertEquals(85.0, lv4.repairChance(halfDurability))
-        assertEquals(60.5, lv2.repairChance(disk))
-        assertEquals(80.5, lv3.repairChance(disk))
-        assertEquals(100.0, lv4.repairChance(disk))
-        assertEquals(0.0, lv4.repairChance(item(3, Product.I7_13700K, 0)))
+        val lv5 = lv4.buyTool(ShopTool.StudioLv5).buyTool(ShopTool.RepairLv5)
+        assertEquals(40.0, lv2.repairChance(halfDurability))
+        assertEquals(55.0, lv3.repairChance(halfDurability))
+        assertEquals(70.0, lv4.repairChance(halfDurability))
+        assertEquals(85.0, lv5.repairChance(halfDurability))
+        assertEquals(55.5, lv2.repairChance(disk))
+        assertEquals(70.5, lv3.repairChance(disk))
+        assertEquals(85.5, lv4.repairChance(disk))
+        assertEquals(100.0, lv5.repairChance(disk))
+        assertEquals(0.0, lv5.repairChance(item(3, Product.I7_13700K, 0)))
     }
 
     @Test
@@ -63,10 +66,11 @@ class PartMaintenanceTest {
         assertEquals(100, item(6, Product.I7_13700K, 90).mergedDurability(item(7, Product.I7_13700K, 90)))
         val a = item(8, Product.I7_13700K, 39)
         val b = item(9, Product.I7_13700K, 40)
-        assertEquals(63, a.mergedDurability(b, mergeLevel = 1))
-        assertEquals(67, a.mergedDurability(b, mergeLevel = 2))
-        assertEquals(72, a.mergedDurability(b, mergeLevel = 3))
-        assertEquals(79, a.mergedDurability(b, mergeLevel = 4))
+        assertEquals(63, a.mergedDurability(b, mergeLevel = 1)) // 80%
+        assertEquals(67, a.mergedDurability(b, mergeLevel = 2)) // 85%
+        assertEquals(71, a.mergedDurability(b, mergeLevel = 3)) // 90%
+        assertEquals(75, a.mergedDurability(b, mergeLevel = 4)) // 95%
+        assertEquals(79, a.mergedDurability(b, mergeLevel = 5)) // 100%
         assertNull(item(10, Product.I7_13700K, 100).mergedDurability(item(11, Product.I7_13700K, 60)))
         assertNull(item(12, Product.I7_13700K, 60).mergedDurability(item(13, Product.I7_13700K, 100)))
     }

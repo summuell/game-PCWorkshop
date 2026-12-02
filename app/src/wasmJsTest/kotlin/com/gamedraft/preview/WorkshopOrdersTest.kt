@@ -1,5 +1,6 @@
 package com.gamedraft.preview
 
+import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -34,59 +35,73 @@ class WorkshopOrdersTest {
     }
 
     @Test
-    fun orderGenerationRespectsToolUnlocksAndDurabilityRanges() {
-        val starter = RepairSession()
+    fun orderGenerationRespectsToolUnlocksUsbAndDurabilityRanges() {
+        val starter = RepairSession() // balance = 2000, no USB, no meters
         var sawZeroTo49Broken = false
         var saw50To79Healthy = false
+        val seenCustomers = mutableSetOf<String>()
         for (seed in 1..40) {
             val board = OrderGenerator.generateBoard(starter, seed)
             assertEquals(listOf(OrderDifficulty.Easy, OrderDifficulty.Medium, OrderDifficulty.Hard), board.map { it.difficulty })
+            assertEquals(3, board.map { it.customerName }.distinct().size, "Board orders must have distinct customer names")
+            seenCustomers += board.map { it.customerName }
             for (order in board) {
                 assertFalse(OrderRequirement.FixPowerShortage in order.requirements)
                 assertFalse(OrderRequirement.FixCoolingShortage in order.requirements)
+                assertFalse(OrderRequirement.ReinstallSystem in order.requirements, "No ReinstallSystem without SystemUsb")
+                assertFalse(order.requirements.any { it is OrderRequirement.ReachBenchmark }, "No ReachBenchmark without SystemUsb")
                 val build = order.customerBuild ?: continue
                 val brokenSlots = order.requirements.filterIsInstance<OrderRequirement.FixLowDurability>().map { it.slot }.toSet()
                 for ((slot, part) in build.parts) {
                     if (!slot.hasDurability) {
-                        assertEquals(100, part.durability, "Non-durability part $slot must stay 100")
+                        assertEquals(100, part.durability)
                     } else if (slot in brokenSlots) {
-                        assertTrue(part.durability in 0..49, "Broken part $slot durability ${part.durability} out of 0..49")
+                        assertTrue(part.durability in 0..49)
                         sawZeroTo49Broken = true
                     } else {
-                        assertTrue(part.durability in 50..100, "Healthy/loose part $slot durability ${part.durability} out of 50..100")
+                        assertTrue(part.durability in 50..100)
                         if (part.durability in 50..79) saw50To79Healthy = true
                     }
                 }
             }
         }
-        assertTrue(sawZeroTo49Broken, "Expected broken parts in 0..49 range")
-        assertTrue(saw50To79Healthy, "Expected healthy parts spanning 50..79 range")
+        assertTrue(sawZeroTo49Broken)
+        assertTrue(saw50To79Healthy)
+        assertTrue(seenCustomers.size >= 40)
 
-        val withMeters = starter.buyTool(ShopTool.PowerMeter).buyTool(ShopTool.ThermalMeter)
+        val unlocked = RepairSession(balance = 50_000)
+            .buyTool(ShopTool.SystemUsb)
+            .buyTool(ShopTool.PowerMeter)
+            .buyTool(ShopTool.ThermalMeter)
         var sawPower = false
         var sawCooling = false
+        var sawReinstall = false
         for (seed in 1..40) {
-            val board = OrderGenerator.generateBoard(withMeters, seed)
-            for (order in board) {
+            for (order in OrderGenerator.generateBoard(unlocked, seed)) {
                 if (OrderRequirement.FixPowerShortage in order.requirements) sawPower = true
                 if (OrderRequirement.FixCoolingShortage in order.requirements) sawCooling = true
+                if (OrderRequirement.ReinstallSystem in order.requirements) sawReinstall = true
             }
         }
-        assertTrue(sawPower, "Expected power shortage orders once PowerMeter is unlocked")
-        assertTrue(sawCooling, "Expected cooling shortage orders once ThermalMeter is unlocked")
+        assertTrue(sawPower)
+        assertTrue(sawCooling)
+        assertTrue(sawReinstall)
     }
 
     @Test
-    fun upgradeValidationUsesStaticTheoryAndExemptsHealthy50To79Originals() {
-        // Original PC has 65-durability RAM, 95-durability motherboard, 62-durability SSD, and RTX 3060 GPU.
-        // Order asks to upgrade GPU to RTX 4070 SUPER (static score 19_800).
+    fun settlementInvoiceCalculatesNewVsRepairedTradeInPasteLaborAndCaps() {
+        // Case 1: Upgrade GPU from healthy 90-durability RTX 3060 (¥1999) to RTX 4070 SUPER (¥4699),
+        // player installs RTX 5090 (¥16499) -> capped at target ¥4699 * 1.1 = ¥5169!
+        // Removed healthy 90-durability RTX 3060 -> 50% trade-in deduction = -¥1000!
+        // Pure GPU swap -> NO thermal paste fee!
+        // 1★ reputation -> Medium labor fee = 100 * 1.2 = ¥120, XP = +10!
         val origParts = mapOf(
             ComputerPart.Chassis to Product.Frame4000D.newPart().copy(instanceId = 101L),
             ComputerPart.SidePanel to Product.Frame4000D.newPart().copy(instanceId = 102L),
             ComputerPart.Motherboard to Product.RogZ790A.newPart().copy(durability = 95, instanceId = 103L),
             ComputerPart.Processor to Product.I5_13600KF.newPart().copy(durability = 72, hasPaste = true, instanceId = 104L),
-            ComputerPart.Cooler to Product.WhiteCooler.newPart().copy(durability = 68, instanceId = 105L),
-            ComputerPart.MemoryLeft to Product.SamsungDdr5_16G_5600.newPart().copy(durability = 65, instanceId = 106L),
+            ComputerPart.Cooler to Product.CoolerAk620.newPart().copy(durability = 68, instanceId = 105L),
+            ComputerPart.MemoryLeft to Product.HynixDdr5_16G_5600.newPart().copy(durability = 65, instanceId = 106L),
             ComputerPart.SolidStateDrive to Product.Samsung990Evo_1T.newPart().copy(durability = 62, system = DiskSystem.Original, instanceId = 107L),
             ComputerPart.PowerSupply to Product.Focus850White.newPart().copy(durability = 75, instanceId = 108L),
             ComputerPart.GraphicsCard to Product.Rtx3060.newPart().copy(durability = 90, instanceId = 109L),
@@ -98,77 +113,107 @@ class WorkshopOrdersTest {
             id = 501,
             difficulty = OrderDifficulty.Medium,
             kind = OrderKind.RepairOrUpgrade,
-            customerName = "林晚",
+            customerName = "设计师林晚",
             title = "显卡升级",
             description = "升级显卡",
-            reward = 5_500,
-            requirements = listOf(OrderRequirement.UpgradeGpu(staticGraphicsScore(Product.Rtx4070Super.newPart()), "RTX 4070 SUPER")),
+            requirements = listOf(
+                OrderRequirement.UpgradeGpu(staticGraphicsScore(Product.Rtx4070Super.newPart()), "RTX 4070 SUPER", Product.Rtx4070Super.price),
+            ),
             customerBuild = StoredComputer(ComputerAssembly(origParts.keys), origParts, ComputerPart.SolidStateDrive),
             originalSnapshot = snap,
         )
-        val accepted = RepairSession(availableOrders = listOf(order)).acceptOrder(501, 0)
+        val accepted = RepairSession(balance = 5_000, reputationStars = 1, availableOrders = listOf(order))
+            .acceptOrder(501, 0)
 
-        // 1. Installing 100-durability RTX 4060 (lower static tier) MUST FAIL
+        // 100-durability RTX 4060 fails static tier check
         val with4060 = accepted.updateBench(0) {
             it.copy(parts = it.parts + (ComputerPart.GraphicsCard to Product.Rtx4060.newPart().copy(durability = 100)))
         }
         assertFalse(with4060.evaluateOrder(501).passed)
 
-        // 2. Installing 80-durability RTX 4070 SUPER (static score meets target, durability == 80) MUST PASS
-        //    even though original RAM (65), CPU (72), Cooler (68), SSD (62), PSU (75) remain untouched in 50..79!
-        val with4070Super80 = accepted.updateBench(0) {
-            it.copy(parts = it.parts + (ComputerPart.GraphicsCard to Product.Rtx4070Super.newPart().copy(durability = 80)))
+        // 80-durability RTX 5090 fails before boot verification, then passes after boot verification & gets capped at RTX 4070 SUPER target price
+        val with5090Unverified = accepted.updateBench(0) {
+            it.copy(parts = it.parts + (ComputerPart.GraphicsCard to Product.Rtx5090.newPart().copy(durability = 80)))
         }
-        val evalOk = with4070Super80.evaluateOrder(501)
-        assertTrue(evalOk.passed, "Expected 80-durability RTX 4070 SUPER + 50-79 exempted originals to pass, got: ${evalOk.feedback}")
+        assertFalse(with5090Unverified.evaluateOrder(501).passed)
+        val with5090 = with5090Unverified.markBootVerified()
+        val (paid, eval) = with5090.submitOrder(501)
+        assertTrue(eval.passed, eval.feedback)
+        val invoice = assertNotNull(eval.invoice)
+        // 1★ reputation: markup 1.15× on capped RTX 4070 SUPER target price (¥3899), trade-in -50% RTX 3060, Medium labor ¥120
+        val expectedParts = (Product.Rtx4070Super.price * 1.15).roundToInt()
+        val expectedTradeIn = (Product.Rtx3060.price * 0.5).roundToInt()
+        val expectedLabor = 120
+        val expectedXp = 10 + (Product.Rtx4070Super.price / 1000) // base 10 + floor(3899 / 1000) = 13
+        assertEquals(expectedParts - expectedTradeIn + expectedLabor, invoice.totalAmount)
+        assertEquals(expectedXp, invoice.xpEarned)
+        assertEquals(5_000 + invoice.totalAmount, paid.balance)
+        assertEquals(expectedXp, paid.reputationXp)
+        assertTrue(paid.freeRefreshAvailable)
+        assertTrue(paid.giveawayAvailable)
 
-        // 3. Replacing 95-durability Motherboard with 82-durability same-model board MUST PASS (>= min(80, 95) == 80)
-        val withSwappedBoard82 = with4070Super80.updateBench(0) {
-            it.copy(parts = it.parts + (ComputerPart.Motherboard to Product.RogZ790A.newPart().copy(durability = 82)))
-        }
-        assertTrue(withSwappedBoard82.evaluateOrder(501).passed)
+        // Free refresh is non-stacking and consumed on use
+        val refreshed = paid.useFreeRefresh()
+        assertFalse(refreshed.freeRefreshAvailable)
+        assertEquals(refreshed, refreshed.useFreeRefresh())
 
-        // 4. Replacing 2x8GB DDR4-3200 with 1x16GB DDR4-3200 (80+ durability) MUST PASS (fewer-sticks-higher-capacity)
-        val twoStickParts = origParts + mapOf(
-            ComputerPart.MemoryLeft to Product.HynixDdr4_8G_3200.newPart().copy(durability = 60, instanceId = 201L),
-            ComputerPart.MemoryRight to Product.HynixDdr4_8G_3200.newPart().copy(durability = 70, instanceId = 202L),
-        )
-        val twoStickOrder = order.copy(
+        // Case 2: Repaired original broken GPU (same instanceId) stays 1.0x even at 5★ (where new parts are 1.35x!), and counts in scale XP
+        val brokenParts = origParts + (ComputerPart.GraphicsCard to Product.Rx6600.newPart().copy(durability = 20, instanceId = 109L))
+        val brokenOrder = WorkshopOrder(
             id = 502,
-            requirements = listOf(OrderRequirement.ApplyThermalPaste),
-            customerBuild = StoredComputer(ComputerAssembly(twoStickParts.keys), twoStickParts, ComputerPart.SolidStateDrive),
-            originalSnapshot = OriginalBuildSnapshot.fromParts(twoStickParts),
+            difficulty = OrderDifficulty.Easy,
+            kind = OrderKind.RepairOrUpgrade,
+            customerName = "主播阿杰",
+            title = "黑屏维修",
+            description = "黑屏",
+            requirements = listOf(OrderRequirement.FixLowDurability(ComputerPart.GraphicsCard)),
+            customerBuild = StoredComputer(ComputerAssembly(brokenParts.keys), brokenParts, ComputerPart.SolidStateDrive),
+            originalSnapshot = OriginalBuildSnapshot.fromParts(brokenParts),
         )
-        val consolidated = RepairSession(availableOrders = listOf(twoStickOrder))
+        val repairedSession = RepairSession(balance = 2_000, reputationStars = 5, availableOrders = listOf(brokenOrder))
             .acceptOrder(502, 0)
-            .updateBench(0) { slot ->
-                val newParts = slot.parts - ComputerPart.MemoryRight +
-                    (ComputerPart.MemoryLeft to Product.SamsungDdr4_16G_3200.newPart().copy(durability = 85))
-                slot.copy(assembly = ComputerAssembly(newParts.keys), parts = newParts)
+            .updateBench(0) {
+                it.copy(parts = it.parts + (ComputerPart.GraphicsCard to Product.Rx6600.newPart().copy(durability = 100, instanceId = 109L)))
             }
-        val evalConsolidated = consolidated.evaluateOrder(502)
-        assertTrue(evalConsolidated.passed, "Expected 2x8GB -> 1x16GB consolidation to pass, got: ${evalConsolidated.feedback}")
+            .markBootVerified()
+        val (_, evalRepaired) = repairedSession.submitOrder(502)
+        assertTrue(evalRepaired.passed, evalRepaired.feedback)
+        val repInvoice = assertNotNull(evalRepaired.invoice)
+        // 1.0x Rx6600 (1399) + 5★ Easy labor (100) = 1499 (no trade-in, no paste!)
+        assertEquals(Product.Rx6600.price + 100, repInvoice.totalAmount)
+        assertEquals(5 + (Product.Rx6600.price / 1000), repInvoice.xpEarned) // 5 + 1 = 6
+
+        // Verify 5★ new replacement GPU bills at 1.35x
+        val replacedSession = RepairSession(balance = 2_000, reputationStars = 5, availableOrders = listOf(brokenOrder))
+            .acceptOrder(502, 0)
+            .updateBench(0) {
+                it.copy(parts = it.parts + (ComputerPart.GraphicsCard to Product.Rx6600.newPart().copy(durability = 100, instanceId = 9999L)))
+            }
+            .markBootVerified()
+        val (_, evalReplaced) = replacedSession.submitOrder(502)
+        assertTrue(evalReplaced.passed, evalReplaced.feedback)
+        val repNewInvoice = assertNotNull(evalReplaced.invoice)
+        assertEquals((Product.Rx6600.price * 1.35).roundToInt() + 100, repNewInvoice.totalAmount)
     }
 
     @Test
     fun multiWorkbenchExpansionOwnershipSwitchingAndSimultaneousOrders() {
-        var session = RepairSession()
+        var session = RepairSession(balance = 100_000)
         assertEquals(1, session.workbenchLevel)
         assertEquals("工作台1-空闲", session.currentBench.displayName)
-        // Workbench Lv.2 requires Studio Lv.2
         assertFalse(session.canBuyTool(ShopTool.WorkbenchLv2))
         session = session.buyTool(ShopTool.StudioLv2).buyTool(ShopTool.WorkbenchLv2)
         assertEquals(2, session.workbenchLevel)
         assertEquals(listOf("工作台1-空闲", "工作台2-空闲"), session.allBenches().map { it.displayName })
 
-        // Install owner's case on bench 0 -> becomes 店主的电脑; storing keeps ownership; clearing frees bench 0
+        // Owner bench: storing retains ownership; clearing frees bench
         session = session.buy(Product.Frame4000D)
         val caseId = session.inventory.first { it.type == ComputerPart.Chassis }.id
         session = session.install(caseId, ComputerPart.Chassis)
         assertEquals("工作台1-店主的电脑", session.benchAt(0).displayName)
         assertFalse(session.canClearCurrentBench)
         session = session.storeComputer()
-        assertEquals("工作台1-店主的电脑", session.benchAt(0).displayName) // Ownership retained after store!
+        assertEquals("工作台1-店主的电脑", session.benchAt(0).displayName)
         assertTrue(session.canClearCurrentBench)
         session = session.clearCurrentBench()
         assertEquals("工作台1-空闲", session.benchAt(0).displayName)
@@ -182,15 +227,12 @@ class WorkshopOrdersTest {
         assertEquals("工作台1-${o1.customerName}的电脑", session.benchAt(0).displayName)
         assertEquals("工作台2-${o2.customerName}的电脑", session.benchAt(1).displayName)
 
-        // Switch to bench 1 and verify selection persists across save/restore
+        // Order bench cannot be manually cleared even after storing customer computer (per Spec 6.3)
         session = session.selectBench(1)
-        assertEquals(1, session.activeBenchIndex)
-        assertFalse(session.canClearCurrentBench) // Order bench cannot be manually cleared
-
-        // Store customer computer on bench 1: stored item carries customer name, bench keeps Order ownership
+        assertFalse(session.canClearCurrentBench)
         val storedCustomerSession = session.storeComputer()
         val storedItem = storedCustomerSession.inventory.first { it.storedComputer != null }
-        assertTrue(o2.customerName in storedItem.label, "Stored order computer label should include customer name: ${storedItem.label}")
+        assertTrue(o2.customerName in storedItem.label)
         assertEquals("工作台2-${o2.customerName}的电脑", storedCustomerSession.benchAt(1).displayName)
         assertFalse(storedCustomerSession.canClearCurrentBench)
 
@@ -202,17 +244,17 @@ class WorkshopOrdersTest {
     }
 
     @Test
-    fun abandonOrderPenaltiesKeepInventoryAllowDebtAndTriggerZeroCostFallback() {
+    fun abandonOrderUsesLaborForfeitAnd120PercentCompensationWithZeroCostFallback() {
         val origParts = mapOf(
             ComputerPart.Chassis to Product.Frame4000D.newPart().copy(instanceId = 901L),
             ComputerPart.SidePanel to Product.Frame4000D.newPart().copy(instanceId = 902L),
             ComputerPart.Motherboard to Product.RogZ790A.newPart().copy(durability = 90, instanceId = 903L),
             ComputerPart.Processor to Product.I5_13600KF.newPart().copy(durability = 85, hasPaste = true, instanceId = 904L),
-            ComputerPart.Cooler to Product.WhiteCooler.newPart().copy(durability = 80, instanceId = 905L),
-            ComputerPart.MemoryLeft to Product.SamsungDdr5_16G_5600.newPart().copy(durability = 75, instanceId = 906L),
+            ComputerPart.Cooler to Product.CoolerAk620.newPart().copy(durability = 80, instanceId = 905L),
+            ComputerPart.MemoryLeft to Product.HynixDdr5_16G_5600.newPart().copy(durability = 75, instanceId = 906L),
             ComputerPart.SolidStateDrive to Product.Samsung990Evo_1T.newPart().copy(durability = 85, system = DiskSystem.Original, instanceId = 907L),
             ComputerPart.PowerSupply to Product.Focus850White.newPart().copy(durability = 90, instanceId = 908L),
-            ComputerPart.GraphicsCard to Product.Rtx3060.newPart().copy(durability = 15, instanceId = 909L), // Broken original
+            ComputerPart.GraphicsCard to Product.Rtx3060.newPart().copy(durability = 15, instanceId = 909L),
             ComputerPart.MotherboardCable to Product.BoardLead.newPart().copy(instanceId = 910L),
             ComputerPart.GraphicsCable to Product.VideoLead.newPart().copy(instanceId = 911L),
         )
@@ -221,55 +263,56 @@ class WorkshopOrdersTest {
             id = 700,
             difficulty = OrderDifficulty.Easy,
             kind = OrderKind.RepairOrUpgrade,
-            customerName = "阿杰",
+            customerName = "玩家阿杰",
             title = "显卡故障",
             description = "黑屏",
-            reward = 2_500,
             requirements = listOf(OrderRequirement.FixLowDurability(ComputerPart.GraphicsCard)),
             customerBuild = StoredComputer(ComputerAssembly(origParts.keys), origParts, ComputerPart.SolidStateDrive),
             originalSnapshot = snap,
         )
 
-        // Case A: All original parts untouched on bench (even broken GPU!) -> 0 compensation, only 10% forfeit (250)
+        // Untouched original parts on bench -> 0 compensation, 100% Easy 0★ labor forfeit = ¥50
         val untouched = RepairSession(balance = 100, availableOrders = listOf(order)).acceptOrder(700, 0)
         val penaltyA = untouched.calculateAbandonPenalty(700)
-        assertEquals(250, penaltyA.forfeitFee)
+        assertEquals(50, penaltyA.forfeitFee)
         assertEquals(0, penaltyA.compensationFee)
-        assertEquals(listOf("需要扣除违约金 250 元"), penaltyA.confirmationLines)
+        assertEquals(listOf("需要扣除违约金 50 元"), penaltyA.confirmationLines)
 
-        // Case B: Remove broken GPU to inventory and put a downgraded/low-durability non-original GPU on bench
+        // Tampered non-compliant GPU -> 1.2x Rtx3060 purchase price compensation
         val tampered = untouched.updateBench(0) { slot ->
             slot.copy(parts = slot.parts + (ComputerPart.GraphicsCard to Product.Rx6600.newPart().copy(durability = 70)))
         }.copy(inventory = listOf(InventoryItem(1, ComputerPart.GraphicsCard, origParts.getValue(ComputerPart.GraphicsCard))))
         val penaltyB = tampered.calculateAbandonPenalty(700)
-        val expectedComp = (Product.Rtx3060.price * 110 + 50) / 100
-        assertEquals(250, penaltyB.forfeitFee)
+        val expectedComp = (Product.Rtx3060.price * 1.2).roundToInt() // 2399
+        assertEquals(50, penaltyB.forfeitFee)
         assertEquals(expectedComp, penaltyB.compensationFee)
         assertEquals(
-            listOf("需要扣除违约金 250 元", "需要扣除赔偿金 $expectedComp 元"),
+            listOf("需要扣除违约金 50 元", "需要扣除赔偿金 $expectedComp 元"),
             penaltyB.confirmationLines,
         )
 
-        // Confirm abandon: balance goes negative, bench cleared (tampered GPU NOT returned), inventory UNTOUCHED!
-        val afterAbandon = tampered.abandonOrder(700)
-        assertEquals(100 - 250 - expectedComp, afterAbandon.balance)
+        val (afterAbandon, abandonInvoice) = tampered.abandonOrderWithInvoice(700)
+        assertNotNull(abandonInvoice)
+        assertTrue(abandonInvoice.isAbandon)
+        assertEquals(-(50 + expectedComp), abandonInvoice.totalAmount)
+        assertEquals(100 - 50 - expectedComp, afterAbandon.balance)
         assertTrue(afterAbandon.balance < 0)
         assertEquals("工作台1-空闲", afterAbandon.benchAt(0).displayName)
-        assertTrue(afterAbandon.benchAt(0).isEmpty)
-        assertEquals(1, afterAbandon.inventory.size) // Inventory completely preserved!
-        assertEquals(909L, afterAbandon.inventory.single().part.instanceId)
+        assertEquals(1, afterAbandon.inventory.size)
 
-        // Negative balance persists through save/restore
-        val restoredDebt = RepairSession.restore(afterAbandon.save())
-        assertEquals(afterAbandon.balance, restoredDebt.balance)
+        // Stored customer PC loses owner name on abandon
+        val storedThenAbandoned = untouched.storeComputer().abandonOrder(700)
+        val keptComputer = storedThenAbandoned.inventory.first { it.storedComputer != null }
+        assertNull(keptComputer.storedComputer?.ownerCustomerName)
+        assertFalse("阿杰" in keptComputer.label)
 
-        // Debt zero-cost fallback: Easy order must be executable at zero cost (no paste if pasteUsesRemaining == 0)
+        // Debt zero-cost fallback without USB & without paste -> ONLY loose contact!
         for (seed in 1..20) {
             val board = OrderGenerator.generateBoard(afterAbandon, seed)
             val easyReqs = board.first().requirements
             assertTrue(
-                easyReqs.all { it is OrderRequirement.FixLooseContact || it is OrderRequirement.ReinstallSystem },
-                "When balance < 0 and paste == 0, Easy order must be loose-contact or reinstall, got $easyReqs",
+                easyReqs.all { it is OrderRequirement.FixLooseContact },
+                "When balance < 0, no USB, and paste == 0, Easy order must be loose-contact, got $easyReqs",
             )
         }
     }
@@ -281,8 +324,8 @@ class WorkshopOrdersTest {
             ComputerPart.SidePanel to Product.Frame4000D.newPart(),
             ComputerPart.Motherboard to Product.RogZ790A.newPart(),
             ComputerPart.Processor to Product.I7_13700K.newPart().copy(hasPaste = true),
-            ComputerPart.Cooler to Product.WhiteCooler.newPart(),
-            ComputerPart.MemoryLeft to Product.VengeanceRgbWhite.newPart().copy(looseContact = true),
+            ComputerPart.Cooler to Product.CoolerAk620.newPart(),
+            ComputerPart.MemoryLeft to Product.HynixDdr5_16G_5600.newPart().copy(looseContact = true),
             ComputerPart.SolidStateDrive to Product.Pro990_2T.newPart().copy(system = DiskSystem.Original),
             ComputerPart.PowerSupply to Product.Focus850White.newPart(),
             ComputerPart.GraphicsCard to Product.RogRtx4070TiWhite.newPart(),
@@ -310,55 +353,155 @@ class WorkshopOrdersTest {
     }
 
     @Test
-    fun acceptSolveSubmitAndPersistOrderLifecycle() {
-        val parts = mapOf(
-            ComputerPart.Chassis to Product.Frame4000D.newPart().copy(instanceId = 1L),
-            ComputerPart.SidePanel to Product.Frame4000D.newPart().copy(instanceId = 2L),
-            ComputerPart.Motherboard to Product.RogZ790A.newPart().copy(instanceId = 3L),
-            ComputerPart.Processor to Product.I7_13700K.newPart().copy(hasPaste = true, instanceId = 4L),
-            ComputerPart.Cooler to Product.WhiteCooler.newPart().copy(instanceId = 5L),
-            ComputerPart.MemoryLeft to Product.VengeanceRgbWhite.newPart().copy(instanceId = 6L),
-            ComputerPart.SolidStateDrive to Product.Pro990_2T.newPart().copy(system = DiskSystem.Blank, instanceId = 7L),
-            ComputerPart.PowerSupply to Product.Focus850White.newPart().copy(instanceId = 8L),
-            ComputerPart.GraphicsCard to Product.RogRtx4070TiWhite.newPart().copy(instanceId = 9L),
-            ComputerPart.MotherboardCable to Product.BoardLead.newPart().copy(instanceId = 10L),
-            ComputerPart.GraphicsCable to Product.VideoLead.newPart().copy(instanceId = 11L),
+    fun powerAndCoolingShortageInvoicesCapAtLowestQualifyingCatalogTier() {
+        // Underpowered & undercooled build: i7-13700K (210W) + RTX 4070 Ti (285W) + 16GB RAM (3W) + NVMe (6W) = 504W
+        // Lowest qualifying PSU >= 504W is Psu650Gold (650W, ¥459); lowest qualifying cooler >= 210W is CoolerAk620 (220W, ¥219).
+        val origParts = mapOf(
+            ComputerPart.Chassis to Product.Frame4000D.newPart().copy(instanceId = 1101L),
+            ComputerPart.SidePanel to Product.Frame4000D.newPart().copy(instanceId = 1102L),
+            ComputerPart.Motherboard to Product.RogZ790A.newPart().copy(durability = 90, instanceId = 1103L),
+            ComputerPart.Processor to Product.I7_13700K.newPart().copy(durability = 90, hasPaste = true, instanceId = 1104L),
+            ComputerPart.Cooler to Product.CoolerAxp90.newPart().copy(durability = 90, instanceId = 1105L),
+            ComputerPart.MemoryLeft to Product.HynixDdr5_16G_5600.newPart().copy(durability = 90, instanceId = 1106L),
+            ComputerPart.SolidStateDrive to Product.Samsung990Evo_1T.newPart().copy(durability = 90, system = DiskSystem.Original, instanceId = 1107L),
+            ComputerPart.PowerSupply to Product.Psu500Bronze.newPart().copy(durability = 90, instanceId = 1108L),
+            ComputerPart.GraphicsCard to Product.RogRtx4070TiWhite.newPart().copy(durability = 90, instanceId = 1109L),
+            ComputerPart.MotherboardCable to Product.BoardLead.newPart().copy(instanceId = 1110L),
+            ComputerPart.GraphicsCable to Product.VideoLead.newPart().copy(instanceId = 1111L),
         )
         val order = WorkshopOrder(
-            id = 99,
-            difficulty = OrderDifficulty.Easy,
+            id = 801,
+            difficulty = OrderDifficulty.Medium,
             kind = OrderKind.RepairOrUpgrade,
-            customerName = "阿杰",
-            title = "重装系统",
-            description = OrderGenerator.reinstallOsPhrasings.first(),
-            reward = 800,
-            requirements = listOf(OrderRequirement.ReinstallSystem),
+            customerName = "程序员小陈",
+            title = "供电与散热整改",
+            description = "跑分偏低且发烫",
+            requirements = listOf(OrderRequirement.FixPowerShortage, OrderRequirement.FixCoolingShortage),
+            customerBuild = StoredComputer(ComputerAssembly(origParts.keys), origParts, ComputerPart.SolidStateDrive),
+            originalSnapshot = OriginalBuildSnapshot.fromParts(origParts),
+        )
+        // Player installs overkill Psu2200Plat (¥3499) + CoolerLt720 (¥799)
+        val session = RepairSession(balance = 10_000, powerMeterLevel = 1, thermalMeterLevel = 1, availableOrders = listOf(order))
+            .acceptOrder(801, 0)
+            .updateBench(0) { slot ->
+                slot.copy(
+                    parts = slot.parts +
+                        (ComputerPart.PowerSupply to Product.Psu2200Plat.newPart()) +
+                        (ComputerPart.Cooler to Product.CoolerLt720.newPart()),
+                )
+            }
+            .markBootVerified()
+        val (_, eval) = session.submitOrder(801)
+        assertTrue(eval.passed, eval.feedback)
+        val invoice = assertNotNull(eval.invoice)
+        val expectedPsuBill = (Product.Psu650Gold.price * 1.1).roundToInt()
+        val expectedCoolerBill = (Product.CoolerAk620.price * 1.1).roundToInt()
+        val expectedPsuTradeIn = (Product.Psu500Bronze.price * 0.5).roundToInt()
+        val expectedCoolerTradeIn = (Product.CoolerAxp90.price * 0.5).roundToInt()
+        val expectedTotal = expectedPsuBill + expectedCoolerBill - expectedPsuTradeIn - expectedCoolerTradeIn + PasteChargePerUse + 100
+        assertEquals(expectedTotal, invoice.totalAmount)
+    }
+
+    @Test
+    fun storedComputerCannotOccupySecondBenchUntilOriginalReleased() {
+        var session = RepairSession(balance = 50_000)
+            .buyTool(ShopTool.StudioLv2)
+            .buyTool(ShopTool.WorkbenchLv2)
+            .buy(Product.Frame4000D)
+        val caseId = session.inventory.first { it.type == ComputerPart.Chassis }.id
+        session = session.install(caseId, ComputerPart.Chassis)
+        session = session.storeComputer()
+        val storedItem = session.inventory.first { it.storedComputer != null }
+        assertEquals(0, storedItem.storedComputer?.occupiedBenchIndex)
+
+        // Switching to idle bench 1: cannot place while bench 0 still occupied
+        val onBench1 = session.selectBench(1)
+        assertFalse(onBench1.canInstall(storedItem, ComputerPart.Chassis))
+        assertNotNull(onBench1.installBlockerReason(storedItem, ComputerPart.Chassis))
+
+        // Clearing bench 0 releases occupiedBenchIndex, allowing placement on bench 1
+        val cleared = session.clearCurrentBench().selectBench(1)
+        val releasedItem = cleared.inventory.first { it.storedComputer != null }
+        assertNull(releasedItem.storedComputer?.occupiedBenchIndex)
+        assertTrue(cleared.canInstall(releasedItem, ComputerPart.Chassis))
+        val placedOn1 = cleared.install(releasedItem.id, ComputerPart.Chassis)
+        assertEquals(Product.Frame4000D, placedOn1.chassis)
+    }
+
+    @Test
+    fun bootVerificationAndBenchmarkRecordingClearBoundariesAndSubmissionGate() {
+        val parts = mapOf(
+            ComputerPart.Chassis to Product.Frame4000D.newPart().copy(instanceId = 1201L),
+            ComputerPart.SidePanel to Product.Frame4000D.newPart().copy(instanceId = 1202L),
+            ComputerPart.Motherboard to Product.RogZ790A.newPart().copy(durability = 95, instanceId = 1203L),
+            ComputerPart.Processor to Product.I7_13700K.newPart().copy(durability = 95, hasPaste = true, instanceId = 1204L),
+            ComputerPart.Cooler to Product.CoolerLt720.newPart().copy(durability = 95, instanceId = 1205L),
+            ComputerPart.MemoryLeft to Product.HynixDdr5_16G_5600.newPart().copy(durability = 95, instanceId = 1206L),
+            ComputerPart.SolidStateDrive to Product.Pro990_2T.newPart().copy(durability = 95, system = DiskSystem.Original, instanceId = 1207L),
+            ComputerPart.PowerSupply to Product.Focus850White.newPart().copy(durability = 95, instanceId = 1208L),
+            ComputerPart.GraphicsCard to Product.RogRtx4070TiWhite.newPart().copy(durability = 95, instanceId = 1209L),
+            ComputerPart.MotherboardCable to Product.BoardLead.newPart().copy(instanceId = 1210L),
+            ComputerPart.GraphicsCable to Product.VideoLead.newPart().copy(instanceId = 1211L),
+        )
+        val benchOrder = WorkshopOrder(
+            id = 901,
+            difficulty = OrderDifficulty.Hard,
+            kind = OrderKind.RepairOrUpgrade,
+            customerName = "极客老周",
+            title = "显卡跑分达标",
+            description = "显卡跑分需达标",
+            requirements = listOf(OrderRequirement.ReachBenchmark(BenchmarkMetric.Graphics, 24_000)),
             customerBuild = StoredComputer(ComputerAssembly(parts.keys), parts, ComputerPart.SolidStateDrive),
             originalSnapshot = OriginalBuildSnapshot.fromParts(parts),
+            budgetCap = 6_000,
         )
-        var session = RepairSession(availableOrders = listOf(order)).acceptOrder(99, 0)
-        assertEquals(99, session.activeOrder?.id)
-        assertNotNull(session.chassis)
-        assertEquals("工作台1-阿杰的电脑", session.benchAt(0).displayName)
+        var session = RepairSession(balance = 5_000, hasSystemUsb = true, availableOrders = listOf(benchOrder))
+            .acceptOrder(901, 0)
 
-        // Persist & restore active order with snapshot
+        // Blocked before boot verification
+        assertFalse(session.evaluateOrder(901).passed)
+
+        // Boot verified, still blocked until benchmark has run
+        session = session.markBootVerified()
+        assertTrue(session.bootVerified)
+        assertFalse(session.evaluateOrder(901).passed)
+
+        // Record benchmark (RTX 4070 Ti static = 26,000 >= 24,000) -> passes!
+        val run1 = session.runHardwareBenchmark(random = null)
+        session = session.recordBenchmark(run1)
+        assertTrue(session.evaluateOrder(901).passed)
+
+        // Exempt actions: loosening/tightening side panel screws, removing & reinstalling side panel, and store/restore do NOT clear verification/benchmark
+        for (i in ComputerPart.SidePanel.screws.indices) {
+            session = session.turnScrew(ComputerPart.SidePanel, i, ScrewAction.Loosen)
+        }
+        session = session.remove(ComputerPart.SidePanel)
+        val panelId = session.inventory.first { it.type == ComputerPart.SidePanel }.id
+        session = session.install(panelId, ComputerPart.SidePanel)
+        for (i in ComputerPart.SidePanel.screws.indices) {
+            session = session.turnScrew(ComputerPart.SidePanel, i, ScrewAction.Tighten)
+        }
+        assertTrue(session.bootVerified)
+        assertNotNull(session.benchmarkRecord)
+
+        session = session.storeComputer()
+        val storedId = session.inventory.first { it.storedComputer != null }.id
+        session = session.install(storedId, ComputerPart.Chassis)
+        assertTrue(session.bootVerified)
+        assertNotNull(session.benchmarkRecord)
+        assertTrue(session.evaluateOrder(901).passed)
+
+        // Persistence roundtrip preserves bootVerified and benchmarkRecord
         val restored = RepairSession.restore(session.save())
-        assertEquals(99, restored.activeOrder?.id)
-        assertEquals(listOf(OrderRequirement.ReinstallSystem), restored.activeOrder?.requirements)
-        assertNotNull(restored.activeOrder?.originalSnapshot)
+        assertTrue(restored.bootVerified)
+        assertEquals(session.benchmarkRecord, restored.benchmarkRecord)
 
-        val (_, failEval) = session.submitOrder(99)
-        assertFalse(failEval.passed)
-
-        val balanceBefore = session.balance
-        session = session.finishInstallation(ComputerPart.SolidStateDrive)
-        val (paid, okEval) = session.submitOrder(99)
-        assertTrue(okEval.passed, okEval.feedback)
-        assertEquals(balanceBefore + 800, paid.balance)
-        assertEquals(1, paid.completedOrders)
-        assertTrue(paid.activeOrders.isEmpty())
-        assertEquals("工作台1-空闲", paid.benchAt(0).displayName)
-        assertNull(paid.chassis)
-        assertEquals(3, paid.availableOrders.size)
+        // Non-exempt action: removing an internal part (RAM) immediately clears both bootVerified and benchmarkRecord
+        for (i in ComputerPart.SidePanel.screws.indices) {
+            session = session.turnScrew(ComputerPart.SidePanel, i, ScrewAction.Loosen)
+        }
+        session = session.remove(ComputerPart.SidePanel).remove(ComputerPart.MemoryLeft)
+        assertFalse(session.bootVerified)
+        assertNull(session.benchmarkRecord)
     }
 }

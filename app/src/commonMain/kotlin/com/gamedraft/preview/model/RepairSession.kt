@@ -40,6 +40,10 @@ internal data class StoredComputer(
     val preferredDisk: ComputerPart,
     val detachedPanel: HardwarePart? = null,
     val ownerCustomerName: String? = null,
+    val ownerOrderId: Int? = null,
+    val occupiedBenchIndex: Int? = null,
+    val bootVerified: Boolean = false,
+    val benchmarkRecord: BenchmarkRecord? = null,
 )
 
 internal sealed interface BenchOwnership {
@@ -74,6 +78,8 @@ internal data class WorkbenchSlot(
     val assembly: ComputerAssembly = ComputerAssembly(),
     val parts: Map<ComputerPart, HardwarePart> = emptyMap(),
     val preferredDisk: ComputerPart = ComputerPart.HardDrive,
+    val bootVerified: Boolean = false,
+    val benchmarkRecord: BenchmarkRecord? = null,
 ) {
     val isIdle: Boolean get() = ownership is BenchOwnership.Idle
     val isEmpty: Boolean get() = parts.isEmpty() && assembly.installed.isEmpty()
@@ -93,21 +99,28 @@ internal data class RepairSession(
     val inventory: List<InventoryItem> = emptyList(),
     val balance: Int = StartingBalance,
     val studioLevel: Int = 1,
+    val reputationStars: Int = 0,
+    val reputationXp: Int = 0,
     val workbenchLevel: Int = 1,
     val activeBenchIndex: Int = 0,
     val benches: List<WorkbenchSlot> = defaultBenches(workbenchLevel, assembly, parts, preferredDisk),
     val screwdriver: ScrewdriverTier = ScrewdriverTier.Starter,
     val pasteUsesRemaining: Int = 0,
+    val hasSystemUsb: Boolean = false,
     val powerMeterLevel: Int = 0,
     val thermalMeterLevel: Int = 0,
     val repairLevel: Int = 0,
     val mergeLevel: Int = 0,
+    val freeRefreshAvailable: Boolean = false,
+    val giveawayAvailable: Boolean = false,
+    val listedComputers: List<SelfOperatedListing> = emptyList(),
     val activeOrders: List<WorkshopOrder> = emptyList(),
     val availableOrders: List<WorkshopOrder> = emptyList(),
     val completedOrders: Int = 0,
     val nextOrderSeed: Int = 1,
 ) {
     val activeOrder: WorkshopOrder? get() = activeOrders.firstOrNull()
+    val maxSelfSaleSlots: Int get() = studioLevel
     val boardLayout: BoardLayout get() = parts[ComputerPart.Motherboard]?.product?.board ?: BoardLayout.RogZ790A
     val chassis: Product? get() = parts[ComputerPart.Chassis]?.product
     val hasPowerMeter: Boolean get() = powerMeterLevel > 0
@@ -118,6 +131,20 @@ internal data class RepairSession(
 
     val currentBench: WorkbenchSlot
         get() = benchAt(activeBenchIndex)
+
+    val bootVerified: Boolean get() = currentBench.bootVerified
+    val benchmarkRecord: BenchmarkRecord? get() = currentBench.benchmarkRecord
+
+    fun markBootVerified(): RepairSession {
+        if (firstStartupFailure() != null || !coolingAvailable) return this
+        if (currentBench.bootVerified) return this
+        return updateBench(activeBenchIndex) { it.copy(bootVerified = true) }
+    }
+
+    fun recordBenchmark(report: BenchmarkReport): RepairSession {
+        val merged = (currentBench.benchmarkRecord ?: BenchmarkRecord()).mergeWith(report)
+        return updateBench(activeBenchIndex) { it.copy(benchmarkRecord = merged) }
+    }
 
     fun benchAt(index: Int): WorkbenchSlot {
         val safe = index.coerceIn(0, (workbenchLevel - 1).coerceAtLeast(0))
@@ -180,18 +207,44 @@ internal data class RepairSession(
 
     fun clearCurrentBench(): RepairSession {
         if (!canClearCurrentBench) return this
-        return updateBench(activeBenchIndex) {
+        val releasedIdx = activeBenchIndex
+        fun List<InventoryItem>.releaseBench(): List<InventoryItem> = map { item ->
+            val stored = item.storedComputer
+            if (stored != null && stored.occupiedBenchIndex == releasedIdx) {
+                item.copy(storedComputer = stored.copy(occupiedBenchIndex = null))
+            } else item
+        }
+        return updateBench(releasedIdx) {
             it.copy(
                 ownership = BenchOwnership.Idle,
                 assembly = ComputerAssembly(),
                 parts = emptyMap(),
                 preferredDisk = ComputerPart.HardDrive,
+                bootVerified = false,
+                benchmarkRecord = null,
             )
-        }
+        }.copy(
+            inventory = inventory.releaseBench(),
+            warehouse = warehouse.releaseBench(),
+        )
     }
 
+    fun recycleInventoryItem(id: Int): RepairSession {
+        val item = inventory.firstOrNull { it.id == id } ?: return this
+        val value = item.recyclePrice() ?: return this
+        return copy(balance = balance + value, inventory = inventory.filterNot { it.id == id })
+    }
+
+    fun recycleWarehouseItem(id: Int): RepairSession {
+        val item = warehouse.firstOrNull { it.id == id } ?: return this
+        val value = item.recyclePrice() ?: return this
+        return copy(balance = balance + value, warehouse = warehouse.filterNot { it.id == id })
+    }
+
+    fun canBuy(product: Product): Boolean = (balance - product.price) >= MaxDebtLimit
+
     fun buy(product: Product): RepairSession {
-        if (balance < product.price) return this
+        if (!canBuy(product)) return this
         return receive(product).copy(balance = balance - product.price)
     }
 
@@ -200,21 +253,33 @@ internal data class RepairSession(
             when (studioLevel) {
                 1 -> ShopTool.StudioLv2
                 2 -> ShopTool.StudioLv3
-                else -> ShopTool.StudioLv4
+                3 -> ShopTool.StudioLv4
+                else -> ShopTool.StudioLv5
+            },
+        )
+        add(
+            when (reputationStars) {
+                0 -> ShopTool.ReputationStar1
+                1 -> ShopTool.ReputationStar2
+                2 -> ShopTool.ReputationStar3
+                3 -> ShopTool.ReputationStar4
+                else -> ShopTool.ReputationStar5
             },
         )
         add(
             when (workbenchLevel) {
                 1 -> ShopTool.WorkbenchLv2
                 2 -> ShopTool.WorkbenchLv3
-                else -> ShopTool.WorkbenchLv4
+                3 -> ShopTool.WorkbenchLv4
+                else -> ShopTool.WorkbenchLv5
             },
         )
         add(
             when (screwdriver.level) {
                 1 -> ShopTool.AdvancedDriver
                 2 -> ShopTool.ElectricDriver
-                else -> ShopTool.ProElectricDriver
+                3 -> ShopTool.ProElectricDriver
+                else -> ShopTool.FlagshipDriver
             },
         )
         if (powerMeterLevel >= 1) {
@@ -222,7 +287,8 @@ internal data class RepairSession(
                 when (powerMeterLevel) {
                     1 -> ShopTool.PowerMeterLv2
                     2 -> ShopTool.PowerMeterLv3
-                    else -> ShopTool.PowerMeterLv4
+                    3 -> ShopTool.PowerMeterLv4
+                    else -> ShopTool.PowerMeterLv5
                 },
             )
         }
@@ -231,7 +297,8 @@ internal data class RepairSession(
                 when (thermalMeterLevel) {
                     1 -> ShopTool.ThermalMeterLv2
                     2 -> ShopTool.ThermalMeterLv3
-                    else -> ShopTool.ThermalMeterLv4
+                    3 -> ShopTool.ThermalMeterLv4
+                    else -> ShopTool.ThermalMeterLv5
                 },
             )
         }
@@ -239,25 +306,34 @@ internal data class RepairSession(
             when (repairLevel) {
                 0, 1 -> ShopTool.RepairLv2
                 2 -> ShopTool.RepairLv3
-                else -> ShopTool.RepairLv4
+                3 -> ShopTool.RepairLv4
+                else -> ShopTool.RepairLv5
             },
         )
         add(
             when (mergeLevel) {
                 0, 1 -> ShopTool.MergeLv2
                 2 -> ShopTool.MergeLv3
-                else -> ShopTool.MergeLv4
+                3 -> ShopTool.MergeLv4
+                else -> ShopTool.MergeLv5
             },
         )
     }
 
     fun canBuyTool(tool: ShopTool): Boolean {
-        if (balance < tool.price) return false
+        if (tool.isUpgrade) {
+            if (balance < tool.price) return false
+        } else {
+            if (balance - tool.price < MaxDebtLimit) return false
+        }
         if (tool.isUpgrade && tool.studioTier == null && studioLevel < tool.requiredStudioLevel) return false
         return when {
             tool == ShopTool.ThermalPaste -> pasteUsesRemaining <= 0
+            tool.unlocksSystemUsb -> !hasSystemUsb
             tool.unlocksRepairBench -> !hasRepairBench
             tool.studioTier != null -> studioLevel == tool.studioTier.level - 1
+            tool.reputationTier != null ->
+                reputationStars == tool.reputationTier.stars - 1 && reputationXp >= tool.reputationTier.requiredXp
             tool.workbenchTier != null -> workbenchLevel == tool.workbenchTier.level - 1
             tool.driverTier != null -> screwdriver.level == tool.driverTier.level - 1
             tool.powerMeterTier != null -> powerMeterLevel == tool.powerMeterTier.level - 1
@@ -273,8 +349,10 @@ internal data class RepairSession(
         val nextBalance = balance - tool.price
         return when {
             tool == ShopTool.ThermalPaste -> copy(balance = nextBalance, pasteUsesRemaining = PasteTubeUses)
+            tool.unlocksSystemUsb -> copy(balance = nextBalance, hasSystemUsb = true)
             tool.unlocksRepairBench -> copy(balance = nextBalance, repairLevel = 1, mergeLevel = 1)
             tool.studioTier != null -> copy(balance = nextBalance, studioLevel = tool.studioTier.level)
+            tool.reputationTier != null -> copy(balance = nextBalance, reputationStars = tool.reputationTier.stars)
             tool.workbenchTier != null -> {
                 val newLevel = tool.workbenchTier.level
                 val expanded = allBenches() + (workbenchLevel until newLevel).map { WorkbenchSlot(it) }
@@ -317,8 +395,14 @@ internal data class RepairSession(
             remaining + (ComputerPart.Processor to cpu.copy(hasPaste = false))
         } else remaining
         val nextAssembly = assembly.remove(part)
+        val clearVerification = part != ComputerPart.SidePanel
         return updateBench(activeBenchIndex) {
-            it.copy(assembly = nextAssembly, parts = nextParts)
+            it.copy(
+                assembly = nextAssembly,
+                parts = nextParts,
+                bootVerified = if (clearVerification) false else it.bootVerified,
+                benchmarkRecord = if (clearVerification) null else it.benchmarkRecord,
+            )
         }.copy(
             inventory = listOf(newItem(part.compatibleSlots.first(), instance.copy(looseContact = false))) + inventory,
         )
@@ -329,8 +413,18 @@ internal data class RepairSession(
         val panel = if (assembly.isInstalled(ComputerPart.SidePanel)) null else inventory.firstOrNull {
             it.type == ComputerPart.SidePanel && it.part.product == case.product
         }
-        val ownerName = (currentBench.ownership as? BenchOwnership.Order)?.customerName
-        val snapshot = StoredComputer(assembly, parts, preferredDisk, panel?.part, ownerCustomerName = ownerName)
+        val orderOwner = currentBench.ownership as? BenchOwnership.Order
+        val snapshot = StoredComputer(
+            assembly = assembly,
+            parts = parts,
+            preferredDisk = preferredDisk,
+            detachedPanel = panel?.part,
+            ownerCustomerName = orderOwner?.customerName,
+            ownerOrderId = orderOwner?.orderId,
+            occupiedBenchIndex = activeBenchIndex,
+            bootVerified = currentBench.bootVerified,
+            benchmarkRecord = currentBench.benchmarkRecord,
+        )
         val item = newItem(ComputerPart.Chassis, case).copy(storedComputer = snapshot)
         // Storing computer clears the bench surface, but preserves bench ownership (Owner stays Owner, Order stays Order)
         return updateBench(activeBenchIndex) {
@@ -338,14 +432,35 @@ internal data class RepairSession(
                 assembly = ComputerAssembly(),
                 parts = emptyMap(),
                 preferredDisk = ComputerPart.HardDrive,
+                bootVerified = false,
+                benchmarkRecord = null,
             )
         }.copy(
             inventory = listOf(item) + inventory.filterNot { it.id == panel?.id },
         )
     }
 
+    fun installBlockerReason(item: InventoryItem, slot: ComputerPart): String? {
+        val stored = item.storedComputer ?: return null
+        if (slot != ComputerPart.Chassis) return null
+        val occupied = stored.occupiedBenchIndex
+            ?: stored.ownerOrderId?.let { oid -> activeOrders.firstOrNull { it.id == oid }?.assignedBenchIndex }
+        if (occupied != null && occupied != activeBenchIndex && occupied in 0 until workbenchLevel) {
+            val occupiedBench = benchAt(occupied)
+            if (!occupiedBench.isIdle) {
+                return if (occupiedBench.ownership is BenchOwnership.Order) {
+                    "该订单主机仍绑定在工作台${occupied + 1}，请切换回工作台${occupied + 1}放回。"
+                } else {
+                    "该主机仍占用工作台${occupied + 1}，请先在工作台${occupied + 1}点击「清空工位」后再放入其他工位。"
+                }
+            }
+        }
+        return null
+    }
+
     fun canInstall(item: InventoryItem, slot: ComputerPart): Boolean =
         slot in item.type.compatibleSlots && boardLayout.supports(slot) && assembly.canInstall(slot) &&
+            installBlockerReason(item, slot) == null &&
             (slot != ComputerPart.SidePanel || item.part.product == chassis) &&
             (slot !in ComputerPart.graphicsLeads || needsGraphicsLead(ComputerPart.graphicsLeads.indexOf(slot)))
 
@@ -353,8 +468,24 @@ internal data class RepairSession(
         val item = inventory.firstOrNull { it.id == itemId } ?: return this
         if (!canInstall(item, slot)) return this
         val remaining = inventory.filterNot { it.id == itemId }
-        val nextOwnership = if (currentBench.isIdle) BenchOwnership.Owner else currentBench.ownership
         item.storedComputer?.let { stored ->
+            val matchedOrder = if (currentBench.isIdle) {
+                activeOrders.firstOrNull { order ->
+                    (stored.ownerOrderId != null && order.id == stored.ownerOrderId) ||
+                        (stored.ownerOrderId == null && stored.ownerCustomerName != null &&
+                            order.customerName == stored.ownerCustomerName && order.assignedBenchIndex == null)
+                }
+            } else null
+            val nextOwnership = when {
+                !currentBench.isIdle -> currentBench.ownership
+                matchedOrder != null -> BenchOwnership.Order(matchedOrder.id, matchedOrder.customerName)
+                else -> BenchOwnership.Owner
+            }
+            val nextOrders = if (matchedOrder != null) {
+                activeOrders.map { if (it.id == matchedOrder.id) it.copy(assignedBenchIndex = activeBenchIndex) else it }
+            } else {
+                activeOrders
+            }
             val panel = stored.detachedPanel?.let { listOf(newItem(ComputerPart.SidePanel, it)) }.orEmpty()
             return updateBench(activeBenchIndex) {
                 it.copy(
@@ -362,15 +493,21 @@ internal data class RepairSession(
                     assembly = stored.assembly,
                     parts = stored.parts,
                     preferredDisk = stored.preferredDisk,
+                    bootVerified = stored.bootVerified,
+                    benchmarkRecord = stored.benchmarkRecord,
                 )
-            }.copy(inventory = panel + remaining)
+            }.copy(inventory = panel + remaining, activeOrders = nextOrders)
         }
+        val nextOwnership = if (currentBench.isIdle) BenchOwnership.Owner else currentBench.ownership
         val loosePanel = if (slot == ComputerPart.Chassis) listOf(newItem(ComputerPart.SidePanel, item.part)) else emptyList()
+        val clearVerification = slot != ComputerPart.SidePanel
         return updateBench(activeBenchIndex) {
             it.copy(
                 ownership = nextOwnership,
                 assembly = assembly.install(slot),
                 parts = parts + (slot to item.part),
+                bootVerified = if (clearVerification) false else it.bootVerified,
+                benchmarkRecord = if (clearVerification) null else it.benchmarkRecord,
             )
         }.copy(inventory = loosePanel + remaining)
     }
@@ -463,7 +600,7 @@ internal data class RepairSession(
             firstStartupFailure()?.let { it != StartupStage.BootDrive } == true) return this
         val nextParts = parts + (disk to parts.getValue(disk).copy(system = DiskSystem.Reinstalled))
         return updateBench(activeBenchIndex) {
-            it.copy(parts = nextParts, preferredDisk = disk)
+            it.copy(parts = nextParts, preferredDisk = disk, bootVerified = false, benchmarkRecord = null)
         }
     }
 
@@ -489,7 +626,9 @@ internal data class RepairSession(
         val cpu = parts[slot] ?: return this
         if (!assembly.isVisible(slot) || cpu.hasPaste) return this
         val nextParts = parts + (slot to cpu.copy(hasPaste = true))
-        return updateBench(activeBenchIndex) { it.copy(parts = nextParts) }
+        return updateBench(activeBenchIndex) {
+            it.copy(parts = nextParts, bootVerified = false, benchmarkRecord = null)
+        }
     }
 
     val thermalShutdownMillis: Long?
@@ -511,28 +650,50 @@ internal data class RepairSession(
         add("FreeBuild")
         add("Balance=$balance")
         add("StudioLevel=$studioLevel")
+        add("ReputationStars=$reputationStars")
+        add("ReputationXp=$reputationXp")
         add("WorkbenchLevel=$workbenchLevel")
         add("ActiveBench=$activeBenchIndex")
         add("Screwdriver=${screwdriver.name}")
         add("PasteUses=$pasteUsesRemaining")
+        add("SystemUsb=$hasSystemUsb")
         add("PowerMeterLevel=$powerMeterLevel")
         add("ThermalMeterLevel=$thermalMeterLevel")
         add("RepairLevel=$repairLevel")
         add("MergeLevel=$mergeLevel")
+        add("FreeRefresh=$freeRefreshAvailable")
+        add("GiveawayAvailable=$giveawayAvailable")
         add("CompletedOrders=$completedOrders")
         add("NextOrderSeed=$nextOrderSeed")
         for (order in activeOrders) {
             addAll(order.encode("OrderSlot|${order.id}"))
         }
+        for (listing in listedComputers) {
+            listing.computer.encode().forEach { add("Listed|${listing.id}|$it") }
+        }
         // Save each bench explicitly
         for (bench in synced) {
             add("Bench|${bench.index}|Owner|${bench.ownership.encode()}")
-            StoredComputer(bench.assembly, bench.parts, bench.preferredDisk).encode().forEach {
+            StoredComputer(
+                bench.assembly,
+                bench.parts,
+                bench.preferredDisk,
+                bootVerified = bench.bootVerified,
+                benchmarkRecord = bench.benchmarkRecord,
+            ).encode().forEach {
                 add("Bench|${bench.index}|$it")
             }
         }
         // Also keep top-level active bench encoding for legacy compatibility
-        addAll(StoredComputer(assembly, parts, preferredDisk).encode())
+        addAll(
+            StoredComputer(
+                assembly,
+                parts,
+                preferredDisk,
+                bootVerified = bootVerified,
+                benchmarkRecord = benchmarkRecord,
+            ).encode(),
+        )
         for ((location, items) in listOf("Item" to inventory, "Warehouse" to warehouse)) {
             for (item in items) {
                 add("$location|${item.id}|${item.type.name}|${item.part.encode()}")
@@ -548,6 +709,7 @@ internal data class RepairSession(
             val warehouse = mutableListOf<InventoryItem>()
             val inventory = mutableListOf<InventoryItem>()
             val stored = mutableMapOf<Int, MutableList<String>>()
+            val listedLines = linkedMapOf<Int, MutableList<String>>()
             val benchLines = mutableMapOf<Int, MutableList<String>>()
             val benchOwners = mutableMapOf<Int, BenchOwnership>()
             val orderGroups = linkedMapOf<String, MutableList<String>>()
@@ -565,6 +727,11 @@ internal data class RepairSession(
                     }
                     "Stored" -> if (freeBuild) stored.getOrPut(fields[1].toInt()) { mutableListOf() }
                         .add(entry.substringAfter('|').substringAfter('|'))
+                    "Listed" -> if (freeBuild && fields.size >= 3) {
+                        val lid = fields[1].toIntOrNull() ?: continue
+                        listedLines.getOrPut(lid) { mutableListOf() }
+                            .add(entry.substringAfter('|').substringAfter('|'))
+                    }
                     "Bench" -> if (freeBuild && fields.size >= 3) {
                         val idx = fields[1].toIntOrNull() ?: continue
                         val rest = entry.substringAfter('|').substringAfter('|')
@@ -582,7 +749,7 @@ internal data class RepairSession(
             }
 
             val workbenchLevel = entries.firstOrNull { it.startsWith("WorkbenchLevel=") }
-                ?.substringAfter('=')?.toIntOrNull()?.coerceIn(1, 4) ?: 1
+                ?.substringAfter('=')?.toIntOrNull()?.coerceIn(1, 5) ?: 1
             val activeBenchIndex = entries.firstOrNull { it.startsWith("ActiveBench=") }
                 ?.substringAfter('=')?.toIntOrNull()?.coerceIn(0, workbenchLevel - 1) ?: 0
 
@@ -592,12 +759,12 @@ internal data class RepairSession(
                 (0 until workbenchLevel).map { idx ->
                     val comp = decodeComputer(benchLines[idx].orEmpty())
                     val owner = benchOwners[idx] ?: if (comp.parts.isNotEmpty()) BenchOwnership.Owner else BenchOwnership.Idle
-                    WorkbenchSlot(idx, owner, comp.assembly, comp.parts, comp.preferredDisk)
+                    WorkbenchSlot(idx, owner, comp.assembly, comp.parts, comp.preferredDisk, comp.bootVerified, comp.benchmarkRecord)
                 }
             } else {
                 val firstOwner = if (legacyActive.parts.isNotEmpty()) BenchOwnership.Owner else BenchOwnership.Idle
                 (0 until workbenchLevel).map { idx ->
-                    if (idx == 0) WorkbenchSlot(0, firstOwner, legacyActive.assembly, legacyActive.parts, legacyActive.preferredDisk)
+                    if (idx == 0) WorkbenchSlot(0, firstOwner, legacyActive.assembly, legacyActive.parts, legacyActive.preferredDisk, legacyActive.bootVerified, legacyActive.benchmarkRecord)
                     else WorkbenchSlot(idx)
                 }
             }
@@ -625,7 +792,11 @@ internal data class RepairSession(
                 balance = entries.firstOrNull { it.startsWith("Balance=") }
                     ?.substringAfter('=')?.toIntOrNull() ?: StartingBalance,
                 studioLevel = entries.firstOrNull { it.startsWith("StudioLevel=") }
-                    ?.substringAfter('=')?.toIntOrNull()?.coerceIn(1, 4) ?: 1,
+                    ?.substringAfter('=')?.toIntOrNull()?.coerceIn(1, 5) ?: 1,
+                reputationStars = entries.firstOrNull { it.startsWith("ReputationStars=") }
+                    ?.substringAfter('=')?.toIntOrNull()?.coerceIn(0, 5) ?: 0,
+                reputationXp = entries.firstOrNull { it.startsWith("ReputationXp=") }
+                    ?.substringAfter('=')?.toIntOrNull()?.coerceAtLeast(0) ?: 0,
                 workbenchLevel = workbenchLevel,
                 activeBenchIndex = activeBenchIndex,
                 benches = restoredBenches,
@@ -634,16 +805,23 @@ internal data class RepairSession(
                     ?: ScrewdriverTier.Starter,
                 pasteUsesRemaining = entries.firstOrNull { it.startsWith("PasteUses=") }
                     ?.substringAfter('=')?.toIntOrNull()?.coerceIn(0, PasteTubeUses) ?: 0,
+                hasSystemUsb = entries.firstOrNull { it.startsWith("SystemUsb=") }
+                    ?.substringAfter('=')?.toBooleanStrictOrNull() ?: false,
                 powerMeterLevel = entries.firstOrNull { it.startsWith("PowerMeterLevel=") }
-                    ?.substringAfter('=')?.toIntOrNull()?.coerceIn(0, 4)
+                    ?.substringAfter('=')?.toIntOrNull()?.coerceIn(0, 5)
                     ?: if (entries.firstOrNull { it.startsWith("PowerMeter=") }?.substringAfter('=')?.toBooleanStrictOrNull() == true) 1 else 0,
                 thermalMeterLevel = entries.firstOrNull { it.startsWith("ThermalMeterLevel=") }
-                    ?.substringAfter('=')?.toIntOrNull()?.coerceIn(0, 4)
+                    ?.substringAfter('=')?.toIntOrNull()?.coerceIn(0, 5)
                     ?: if (entries.firstOrNull { it.startsWith("ThermalMeter=") }?.substringAfter('=')?.toBooleanStrictOrNull() == true) 1 else 0,
                 repairLevel = entries.firstOrNull { it.startsWith("RepairLevel=") }
-                    ?.substringAfter('=')?.toIntOrNull()?.coerceIn(0, 4) ?: 0,
+                    ?.substringAfter('=')?.toIntOrNull()?.coerceIn(0, 5) ?: 0,
                 mergeLevel = entries.firstOrNull { it.startsWith("MergeLevel=") }
-                    ?.substringAfter('=')?.toIntOrNull()?.coerceIn(0, 4) ?: 0,
+                    ?.substringAfter('=')?.toIntOrNull()?.coerceIn(0, 5) ?: 0,
+                freeRefreshAvailable = entries.firstOrNull { it.startsWith("FreeRefresh=") }
+                    ?.substringAfter('=')?.toBooleanStrictOrNull() ?: false,
+                giveawayAvailable = entries.firstOrNull { it.startsWith("GiveawayAvailable=") }
+                    ?.substringAfter('=')?.toBooleanStrictOrNull() ?: false,
+                listedComputers = listedLines.map { (id, lines) -> SelfOperatedListing(id, decodeComputer(lines)) },
                 activeOrders = decodedOrders,
                 completedOrders = entries.firstOrNull { it.startsWith("CompletedOrders=") }
                     ?.substringAfter('=')?.toIntOrNull()?.coerceAtLeast(0) ?: 0,
@@ -660,7 +838,7 @@ private fun defaultBenches(
     assembly: ComputerAssembly,
     parts: Map<ComputerPart, HardwarePart>,
     preferredDisk: ComputerPart,
-): List<WorkbenchSlot> = (0 until workbenchLevel.coerceIn(1, 4)).map { idx ->
+): List<WorkbenchSlot> = (0 until workbenchLevel.coerceIn(1, 5)).map { idx ->
     if (idx == 0) {
         val owner = if (parts.isNotEmpty() || assembly.installed.isNotEmpty()) BenchOwnership.Owner else BenchOwnership.Idle
         WorkbenchSlot(0, owner, assembly, parts, preferredDisk)
@@ -672,6 +850,10 @@ private fun defaultBenches(
 private fun StoredComputer.encode(): List<String> = buildList {
     add("Preferred=" + preferredDisk.name)
     ownerCustomerName?.let { add("OwnerCustomer=" + it.replace('|', '/')) }
+    ownerOrderId?.let { add("OwnerOrderId=$it") }
+    occupiedBenchIndex?.let { add("OccupiedBench=$it") }
+    if (bootVerified) add("BootVerified=true")
+    benchmarkRecord?.takeIf { it.hasRun }?.let { add("BenchRecord=${it.encode()}") }
     for ((slot, part) in parts) add("Mounted|${slot.name}|${part.encode()}")
     addAll(assembly.saveScrews())
     detachedPanel?.let { add("Panel|${it.encode()}") }
@@ -682,19 +864,41 @@ private fun decodeComputer(entries: List<String>): StoredComputer {
     val screws = mutableMapOf<ComputerPart, MutableSet<Int>>()
     var detachedPanel: HardwarePart? = null
     var ownerCustomerName: String? = null
+    var ownerOrderId: Int? = null
+    var occupiedBenchIndex: Int? = null
+    var bootVerified = false
+    var benchmarkRecord: BenchmarkRecord? = null
     for (entry in entries) {
         val fields = entry.split('|')
         when (fields.first()) {
             "Mounted" -> parts[ComputerPart.valueOf(fields[1])] = decodePart(fields, 2)
             "Screw" -> screws.getOrPut(ComputerPart.valueOf(fields[1])) { mutableSetOf() }.add(fields[2].toInt())
             "Panel" -> detachedPanel = decodePart(fields, 1)
-            else -> if (entry.startsWith("OwnerCustomer=")) {
-                ownerCustomerName = entry.removePrefix("OwnerCustomer=").takeIf { it.isNotBlank() }
+            else -> when {
+                entry.startsWith("OwnerCustomer=") ->
+                    ownerCustomerName = entry.removePrefix("OwnerCustomer=").takeIf { it.isNotBlank() }
+                entry.startsWith("OwnerOrderId=") ->
+                    ownerOrderId = entry.removePrefix("OwnerOrderId=").toIntOrNull()
+                entry.startsWith("OccupiedBench=") ->
+                    occupiedBenchIndex = entry.removePrefix("OccupiedBench=").toIntOrNull()
+                entry == "BootVerified=true" -> bootVerified = true
+                entry.startsWith("BenchRecord=") ->
+                    benchmarkRecord = BenchmarkRecord.decode(entry.removePrefix("BenchRecord="))
             }
         }
     }
     val preferred = ComputerPart.entries.firstOrNull { "Preferred=" + it.name in entries } ?: ComputerPart.HardDrive
-    return StoredComputer(ComputerAssembly(parts.keys.toSet(), screws), parts, preferred, detachedPanel, ownerCustomerName)
+    return StoredComputer(
+        ComputerAssembly(parts.keys.toSet(), screws),
+        parts,
+        preferred,
+        detachedPanel,
+        ownerCustomerName,
+        ownerOrderId,
+        occupiedBenchIndex,
+        bootVerified,
+        benchmarkRecord,
+    )
 }
 
 private fun HardwarePart.encode(): String = with(specification) {

@@ -305,7 +305,20 @@ private fun WorkbenchScreen(
     // Inventory cells survive tablet/menu transitions and can retain their press callback.
     val acceptsWorkbenchInput by rememberUpdatedState(!paused && !tabletOpen && station == WorkshopStation.Workbench)
     val power = remember(session.activeBenchIndex, session.assembly, session.parts[ComputerPart.Processor]?.hasPaste) { ComputerPower() }
-    RunComputer(power, session, paused, onInstall = { disk -> session = session.finishInstallation(disk) })
+    RunComputer(
+        power = power,
+        session = session,
+        paused = paused,
+        onInstall = { disk -> session = session.finishInstallation(disk) },
+        onBootVerified = { session = session.markBootVerified() },
+    )
+    var benchNotice by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(benchNotice) {
+        if (benchNotice != null) {
+            kotlinx.coroutines.delay(4000L)
+            benchNotice = null
+        }
+    }
     var benchMenuOpen by remember { mutableStateOf(false) }
     var selectedName by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedItemId by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -388,6 +401,7 @@ private fun WorkbenchScreen(
     fun selectItem(item: InventoryItem) {
         selectedItemId = item.id
         selectedName = null
+        session.installBlockerReason(item, ComputerPart.Chassis)?.let { benchNotice = it }
     }
 
     fun armInventoryDrag(item: InventoryItem, id: PointerId) {
@@ -398,16 +412,29 @@ private fun WorkbenchScreen(
     }
 
     fun dropItem(item: InventoryItem, point: Offset) {
+        session.installBlockerReason(item, ComputerPart.Chassis)?.let { reason ->
+            benchNotice = reason
+            return
+        }
         val available = item.type.compatibleSlots.filter { session.canInstall(item, it) }
         val slot = placementSlot(available, BoardGeometry[session.boardLayout], workbench, mat, point) ?: return
         session = session.install(item.id, slot)
+        benchNotice = null
         selectedItemId = null
         selectedName = slot.name.takeIf { slot.screws.isNotEmpty() }
     }
 
     when (station) {
         WorkshopStation.Monitor -> {
-            StartupMonitor(power, session, paused || tabletOpen, station, { station = it }, onOpenTablet)
+            StartupMonitor(
+                power = power,
+                session = session,
+                paused = paused || tabletOpen,
+                activeStation = station,
+                onSelectStation = { station = it },
+                onOpenTablet = onOpenTablet,
+                onBenchmarkCompleted = { report -> session = session.recordBenchmark(report) },
+            )
             return
         }
         WorkshopStation.Maintenance -> {
@@ -483,28 +510,63 @@ private fun WorkbenchScreen(
                         selectedItemId = null
                     }, Modifier.align(Alignment.BottomStart).padding(8.dp),
                         enabled = !paused && !tabletOpen && press == null && draggedPart == null)
-                } else if (session.canClearCurrentBench) {
-                    GameButton("清空台面", {
-                        session = session.clearCurrentBench()
-                        selectedName = null
-                        selectedItemId = null
-                    }, Modifier.align(Alignment.BottomStart).padding(8.dp),
-                        enabled = !paused && !tabletOpen && press == null && draggedPart == null)
                 }
-                BenchSelectorDropdown(
-                    benches = session.allBenches(),
-                    activeIndex = session.activeBenchIndex,
-                    expanded = benchMenuOpen,
-                    onToggle = { benchMenuOpen = !benchMenuOpen },
-                    onSelect = { idx ->
-                        benchMenuOpen = false
-                        session = session.selectBench(idx)
-                        selectedName = null
-                        selectedItemId = null
-                        press = null
-                    },
-                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
-                )
+                Row(
+                    Modifier.align(Alignment.TopStart).padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    BenchSelectorDropdown(
+                        benches = session.allBenches(),
+                        activeIndex = session.activeBenchIndex,
+                        expanded = benchMenuOpen,
+                        onToggle = { benchMenuOpen = !benchMenuOpen },
+                        onSelect = { idx ->
+                            benchMenuOpen = false
+                            session = session.selectBench(idx)
+                            selectedName = null
+                            selectedItemId = null
+                            press = null
+                        },
+                    )
+                    val clearEnabled = session.canClearCurrentBench && !paused && !tabletOpen && press == null && draggedPart == null
+                    Box(
+                        Modifier
+                            .clip(SmallShape)
+                            .background(if (clearEnabled) PanelElevated.copy(alpha = 0.94f) else SlotBackground.copy(alpha = 0.78f))
+                            .border(1.dp, if (clearEnabled) Amber.copy(alpha = 0.75f) else Border.copy(alpha = 0.55f), SmallShape)
+                            .clickable(enabled = clearEnabled, role = Role.Button) {
+                                benchMenuOpen = false
+                                session = session.clearCurrentBench()
+                                benchNotice = null
+                                selectedName = null
+                                selectedItemId = null
+                            }
+                            .padding(horizontal = 9.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        GameText(
+                            "清空工作台",
+                            fontSize = 12,
+                            color = if (clearEnabled) Amber else MutedText.copy(alpha = 0.48f),
+                        )
+                    }
+                }
+                benchNotice?.let { notice ->
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .clip(CardShape)
+                            .background(PanelElevated.copy(alpha = 0.96f))
+                            .border(1.5.dp, DangerRed.copy(alpha = 0.85f), CardShape)
+                            .clickable { benchNotice = null }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        GameText(notice, fontSize = 12, color = DangerRed)
+                    }
+                }
             }
             WorkshopControlRail(station, { station = it }, onOpenTablet) {
                 Row(

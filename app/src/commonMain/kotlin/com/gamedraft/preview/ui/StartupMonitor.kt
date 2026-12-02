@@ -114,10 +114,16 @@ internal suspend fun gameDelay(milliseconds: Long, paused: androidx.compose.runt
 }
 
 @Composable
-internal fun RunComputer(power: ComputerPower, session: RepairSession, paused: Boolean,
-    onInstall: (ComputerPart) -> Unit) {
+internal fun RunComputer(
+    power: ComputerPower,
+    session: RepairSession,
+    paused: Boolean,
+    onInstall: (ComputerPart) -> Unit,
+    onBootVerified: () -> Unit = {},
+) {
     val menuPaused = rememberUpdatedState(paused)
     val finishInstallation by rememberUpdatedState(onInstall)
+    val notifyBootVerified by rememberUpdatedState(onBootVerified)
     val cycle = power.cycle
     LaunchedEffect(power, cycle) {
         if (!power.requested) return@LaunchedEffect
@@ -148,6 +154,9 @@ internal fun RunComputer(power: ComputerPower, session: RepairSession, paused: B
                 power.installer = true
                 return@LaunchedEffect
             }
+            if (step == StartupStage.Desktop && shutdownDelay == null) {
+                notifyBootVerified()
+            }
         }
     }
     LaunchedEffect(power, cycle, power.destination) {
@@ -172,6 +181,7 @@ internal fun StartupMonitor(
     activeStation: WorkshopStation,
     onSelectStation: (WorkshopStation) -> Unit,
     onOpenTablet: () -> Unit,
+    onBenchmarkCompleted: (BenchmarkReport) -> Unit = {},
 ) {
     val hasChassis = session.chassis != null
     var activePopup by remember(power.powered, session.assembly, session.parts) {
@@ -179,7 +189,7 @@ internal fun StartupMonitor(
     }
     Box(Modifier.fillMaxSize().background(Background)) {
         Row(Modifier.fillMaxSize()) {
-            Monitor(power, session, paused, Modifier.weight(1f).fillMaxHeight().padding(10.dp))
+            Monitor(power, session, paused, onBenchmarkCompleted, Modifier.weight(1f).fillMaxHeight().padding(10.dp))
             WorkshopControlRail(activeStation, onSelectStation, onOpenTablet) {
                 Column(
                     Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -231,26 +241,31 @@ internal fun StartupMonitor(
                     }
                 }
                 GameButton("重启", { power.start(null) }, Modifier.fillMaxWidth(), enabled = power.powered)
+                val usbEnabled = hasChassis && session.hasSystemUsb
                 Box(
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = 42.dp)
                         .clip(CardShape)
                         .background(
-                            if (power.usb) Brush.verticalGradient(listOf(Color(0xFF173647), Color(0xFF0E2330)))
+                            if (power.usb && session.hasSystemUsb) Brush.verticalGradient(listOf(Color(0xFF173647), Color(0xFF0E2330)))
                             else Brush.verticalGradient(listOf(PanelElevated, SlotBackground)),
                         )
-                        .border(1.dp, if (power.usb) AccentCyan else Border, CardShape)
-                        .clickable(enabled = hasChassis, role = Role.Button, onClick = power::toggleUsb)
+                        .border(1.dp, if (power.usb && session.hasSystemUsb) AccentCyan else Border, CardShape)
+                        .clickable(enabled = usbEnabled, role = Role.Button, onClick = power::toggleUsb)
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(if (power.usb) AccentCyan else Border))
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(if (power.usb && session.hasSystemUsb) AccentCyan else Border))
                         GameText(
-                            if (power.usb) "拔出 U 盘" else "插入 U 盘",
+                            when {
+                                !session.hasSystemUsb -> "需购 U 盘"
+                                power.usb -> "拔出 U 盘"
+                                else -> "插入 U 盘"
+                            },
                             fontSize = 13,
-                            color = if (power.usb) AccentCyan else if (hasChassis) TextColor else MutedText.copy(alpha = 0.5f),
+                            color = if (power.usb && session.hasSystemUsb) AccentCyan else if (usbEnabled) TextColor else MutedText.copy(alpha = 0.5f),
                         )
                     }
                 }
@@ -404,7 +419,13 @@ private fun MeterPopupDialog(popup: MeterPopup, session: RepairSession, paused: 
 }
 
 @Composable
-private fun Monitor(power: ComputerPower, session: RepairSession, paused: Boolean, modifier: Modifier) {
+private fun Monitor(
+    power: ComputerPower,
+    session: RepairSession,
+    paused: Boolean,
+    onBenchmarkCompleted: (BenchmarkReport) -> Unit,
+    modifier: Modifier,
+) {
     Column(
         modifier
             .clip(MonitorShape)
@@ -432,7 +453,7 @@ private fun Monitor(power: ComputerPower, session: RepairSession, paused: Boolea
                 )
                 power.stage == StartupStage.SystemLoading -> SystemLoading()
                 power.stage == StartupStage.Welcome -> WelcomeSplash()
-                power.stage == StartupStage.Desktop -> ComputerDesktop(session, power.usb, paused)
+                power.stage == StartupStage.Desktop -> ComputerDesktop(session, power.usb, paused, onBenchmarkCompleted)
             }
         }
         Row(
