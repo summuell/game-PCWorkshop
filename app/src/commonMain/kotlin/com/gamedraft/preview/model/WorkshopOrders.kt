@@ -1095,7 +1095,6 @@ private fun RepairSession.checkDurabilityRules(
     snap: OriginalBuildSnapshot,
     reqs: List<OrderRequirement>,
 ): String? {
-    val flexSlots = reqs.filterIsInstance<OrderRequirement.FlexibleReplace>().map { it.slot }.toSet()
     val upgradedCpu = reqs.any { it is OrderRequirement.UpgradeCpu }
     val upgradedGpu = reqs.any { it is OrderRequirement.UpgradeGpu }
     val upgradedRam = reqs.any { it is OrderRequirement.UpgradeRam }
@@ -1111,10 +1110,6 @@ private fun RepairSession.checkDurabilityRules(
     )
     for ((slot, force80) in singles) {
         val cur = parts[slot] ?: continue
-        if (slot in flexSlots) {
-            if (cur.durability < 50) return "${slot.label}耐久不足（当前 ${cur.durability}，要求 ≥ 50）。"
-            continue
-        }
         val orig = snap.parts.firstOrNull { it.slot == slot }
         val minDur = when {
             force80 || orig == null || orig.wasBroken -> 80
@@ -1125,35 +1120,29 @@ private fun RepairSession.checkDurabilityRules(
         }
     }
 
-    if (flexSlots.none { it in ComputerPart.graphicsSlots }) {
-        checkMultiSlotDurability(
-            label = "显卡",
-            curParts = ComputerPart.graphicsSlots.mapNotNull { parts[it] },
-            origRecords = snap.parts.filter { it.slot in ComputerPart.graphicsSlots },
-            isUpgradeAll = upgradedGpu,
-            isExpansion = false,
-        )?.let { return it }
-    }
+    checkMultiSlotDurability(
+        label = "显卡",
+        curParts = ComputerPart.graphicsSlots.mapNotNull { parts[it] },
+        origRecords = snap.parts.filter { it.slot in ComputerPart.graphicsSlots },
+        isUpgradeAll = upgradedGpu,
+        isExpansion = false,
+    )?.let { return it }
 
-    if (flexSlots.none { it in ComputerPart.memorySlots }) {
-        checkMultiSlotDurability(
-            label = "内存",
-            curParts = ComputerPart.memorySlots.mapNotNull { parts[it] },
-            origRecords = snap.parts.filter { it.slot in ComputerPart.memorySlots },
-            isUpgradeAll = false,
-            isExpansion = upgradedRam,
-        )?.let { return it }
-    }
+    checkMultiSlotDurability(
+        label = "内存",
+        curParts = ComputerPart.memorySlots.mapNotNull { parts[it] },
+        origRecords = snap.parts.filter { it.slot in ComputerPart.memorySlots },
+        isUpgradeAll = false,
+        isExpansion = upgradedRam,
+    )?.let { return it }
 
-    if (flexSlots.none { it in ComputerPart.diskSlots || it == ComputerPart.HardDrive }) {
-        checkMultiSlotDurability(
-            label = "硬盘",
-            curParts = (ComputerPart.diskSlots + ComputerPart.HardDrive).mapNotNull { parts[it] },
-            origRecords = snap.parts.filter { it.slot in ComputerPart.diskSlots || it.slot == ComputerPart.HardDrive },
-            isUpgradeAll = false,
-            isExpansion = upgradedStorage,
-        )?.let { return it }
-    }
+    checkMultiSlotDurability(
+        label = "硬盘",
+        curParts = (ComputerPart.diskSlots + ComputerPart.HardDrive).mapNotNull { parts[it] },
+        origRecords = snap.parts.filter { it.slot in ComputerPart.diskSlots || it.slot == ComputerPart.HardDrive },
+        isUpgradeAll = false,
+        isExpansion = upgradedStorage,
+    )?.let { return it }
 
     return null
 }
@@ -1273,7 +1262,11 @@ private fun RepairSession.satisfiesRequirement(
             ?.map { it.instanceId }?.toSet().orEmpty()
         val maxAllowedTier = req.originalTier + req.maxTierOffset
         workingParts.isNotEmpty() &&
-            workingParts.all { it.durability >= 50 } &&
+            workingParts.all { part ->
+                val orig = snap?.parts?.firstOrNull { it.instanceId != 0L && it.instanceId == part.instanceId }
+                val minDur = if (orig != null && !orig.wasBroken) minOf(80, orig.originalDurability) else 80
+                part.durability >= minDur
+            } &&
             workingParts.filter { it.instanceId == 0L || it.instanceId !in healthyOrigIds }.all { part ->
                 val prod = part.product ?: return@all false
                 productTierIndex(prod) <= maxAllowedTier
@@ -1310,7 +1303,7 @@ private fun failureFeedbackFor(req: OrderRequirement, order: WorkshopOrder): Str
             "升级后的${req.metric.label}仍未达到 ${req.minScore} 分，建议检查性能瓶颈、供电或散热。"
         }
     is OrderRequirement.FlexibleReplace ->
-        "客户表示预算有限，只需装入能正常使用的${req.slot.label}（耐久 ≥ 50），且档位不超过原件 +${req.maxTierOffset} 档即可。"
+        "客户表示预算有限，只需装入状态良好的${req.slot.label}（耐久 ≥ 80），且档位不超过原件 +${req.maxTierOffset} 档即可。"
     is OrderRequirement.ReplaceMissingPart ->
         "缺失的${req.slot.label}尚未补装到位或未正常识别。"
 }
@@ -1570,14 +1563,14 @@ internal object OrderGenerator {
     )
 
     internal fun flexibleReplacePhrasings(partLabel: String): List<String> = listOf(
-        "我这台电脑的${partLabel}彻底坏了，我不懂啥型号参数，你随便换一个能亮机够用的就行，二手也无所谓，但千万别给我装太贵的啊！",
+        "我这台电脑的${partLabel}彻底坏了，我不懂啥型号参数，你随便换一个能亮机够用的就行，但千万别给我装太贵的啊！",
         "里面的${partLabel}挂了，平时就刷刷剧办公偶尔打两把游戏，随便找个能用的${partLabel}顶上就行，够我用别太贵。",
-        "老板我预算实在紧张，坏掉的${partLabel}不用追求全新旗舰，你店里有合适的二手件直接给我装上，别高出原件太多档次就行。",
+        "老板我预算实在紧张，坏掉的${partLabel}不用追求顶级旗舰，你店里有合适的直接给我装上，别高出原件太多档次就行。",
         "这台机器的${partLabel}报废了，我对配置没硬性要求，能正常开机稳稳当当用就行，千万别往死里堆高配坑我钱。",
         "${partLabel}出毛病点不亮了，我是电脑小白，老板看着随便换一个性价比高的就行，差不多档次、别太贵就行。",
-        "旧${partLabel}坏得修不好了，我不挑牌子也不挑新旧，店里顺手有合适的${partLabel}就帮我换上，价格别太离谱就行。",
+        "旧${partLabel}坏得修不好了，我不挑牌子也不挑具体型号，店里顺手有合适的${partLabel}就帮我换上，价格别太离谱就行。",
         "家里备用机，${partLabel}挂了，随便帮我换个能用的${partLabel}吧，不用买顶级货，够日常用、别超预算太多就行。",
-        "老板救急！${partLabel}彻底歇菜了，随便换一个能用的就行，二手库存我也接受，只要别给我上那种天价顶级件就行。",
+        "老板救急！${partLabel}彻底歇菜了，随便换一个稳定能用的就行，只要别给我上那种天价顶级件就行。",
         "我也不懂什么性能天梯图，坏了的${partLabel}你帮我随便配一个能正常用的，别比原来的贵太离谱我就认。",
         "原来的${partLabel}寿终正寝了，手头紧，老板帮我挑个差不多或者平替的${partLabel}装上，够用不贵就行。",
         "这机子主要是给家里人上网课用的，${partLabel}坏了，随便换个能点亮稳定的就行，千万别整太高级太贵的。",

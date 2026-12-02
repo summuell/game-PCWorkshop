@@ -585,14 +585,21 @@ class WorkshopOrdersTest {
         )
         val accepted = RepairSession(balance = 1_000, availableOrders = listOf(flexOrder)).acceptOrder(950, 0)
 
-        // 1. Installing a used 65-durability RTX 4060 (lower tier than 4070 SUPER) PASSES & bills 4060 * 1.1 + Easy labor 50
-        val withUsed4060 = accepted.updateBench(0) {
+        // 1. Installing a 65-durability RTX 4060 is REJECTED (durability must be >= 80 to encourage repair bench usage)
+        val withWorn4060 = accepted.updateBench(0) {
             it.copy(parts = it.parts + (ComputerPart.GraphicsCard to Product.Rtx4060.newPart().copy(durability = 65)))
         }.markBootVerified()
-        val (_, evalUsed) = withUsed4060.submitOrder(950)
-        assertTrue(evalUsed.passed, evalUsed.feedback)
-        val usedInvoice = assertNotNull(evalUsed.invoice)
+        assertFalse(withWorn4060.evaluateOrder(950).passed)
+
+        // 2. Installing a repaired/healthy 80-durability RTX 4060 (lower tier than 4070 SUPER) PASSES & bills new-part price 4060 * 1.1 + Easy labor 50
+        val withHealthy4060 = accepted.updateBench(0) {
+            it.copy(parts = it.parts + (ComputerPart.GraphicsCard to Product.Rtx4060.newPart().copy(durability = 80)))
+        }.markBootVerified()
+        val (_, evalHealthy) = withHealthy4060.submitOrder(950)
+        assertTrue(evalHealthy.passed, evalHealthy.feedback)
+        val usedInvoice = assertNotNull(evalHealthy.invoice)
         assertEquals((Product.Rtx4060.price * 1.1).roundToInt() + 50, usedInvoice.totalAmount)
+        assertTrue(OrderGenerator.flexibleReplacePhrasings("显卡").none { "二手" in it })
 
         // 2. Installing RTX 5090 (tier 11 > 5 + 3 = 8) is REJECTED to prevent flagship billing exploit!
         val with5090 = accepted.updateBench(0) {
