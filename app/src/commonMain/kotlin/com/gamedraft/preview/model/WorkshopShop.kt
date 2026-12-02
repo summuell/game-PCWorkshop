@@ -188,6 +188,7 @@ internal enum class ShopTool(
 
 internal const val PasteTubeUses = 10
 internal const val PasteChargePerUse = 6
+internal const val OsInstallBaseFee = 80
 internal const val StartingBalance = 2_000
 internal const val MaxDebtLimit = -10_000
 

@@ -559,7 +559,7 @@ internal fun RepairSession.evaluateOrder(orderId: Int): OrderEvaluation {
     }
 
     for (req in order.requirements) {
-        if (!target.satisfiesRequirement(req, record)) {
+        if (!target.satisfiesRequirement(req, record, order.originalSnapshot)) {
             return OrderEvaluation(false, failureFeedbackFor(req, order))
         }
     }
@@ -845,23 +845,18 @@ private fun RepairSession.buildSubmissionInvoice(order: WorkshopOrder, target: R
             }
         }
 
-        // Trade-in deductions for removed healthy originals in required upgrade/replacement slots
-        val deliveredIds = target.parts.values.map { it.instanceId }.filter { it != 0L }.toSet()
-        for (orig in snap.parts) {
-            if (orig.slot !in tradeInSlots) continue
-            if (orig.wasBroken) continue // Broken originals belong to shop with no deduction
-            if (orig.instanceId != 0L && orig.instanceId in deliveredIds) continue // Retained on machine
-            val rate = if (!orig.slot.hasDurability || orig.originalDurability >= 80) 0.5 else 0.2
-            val deduct = (orig.shopPrice * rate).roundToInt()
-            if (deduct > 0) {
-                lines += InvoiceLine("以旧换新抵扣 · ${orig.slot.label}", -deduct)
-            }
-        }
+        // Replaced/retired customer parts belong to the shopkeeper at no trade-in cost.
     }
 
     // Thermal paste consumable charge (¥6) only when order requirements inevitably disturb CPU/Cooler/Board
     if (orderRequiresThermalPaste(order, target)) {
         lines += InvoiceLine("耗材费 · CPU 硅脂", PasteChargePerUse)
+    }
+
+    // OS installation fee only when the order genuinely requires installing the OS (reinstall, custom build, replaced boot disk)
+    if (orderRequiresOsInstall(order, target)) {
+        val osFee = osInstallFee()
+        lines += InvoiceLine("系统安装费 (${reputationStars}★)", osFee)
     }
 
     // Labor fee scaled by current reputation star multiplier
@@ -880,6 +875,31 @@ private fun RepairSession.buildSubmissionInvoice(order: WorkshopOrder, target: R
         xpEarned = xpEarned,
         orderTotalAmount = orderTotal,
     )
+}
+
+internal fun RepairSession.osInstallFee(): Int =
+    (OsInstallBaseFee * ReputationTier.forStars(reputationStars).laborMultiplier).roundToInt()
+
+private fun orderRequiresOsInstall(order: WorkshopOrder, target: RepairSession): Boolean {
+    if (order.kind == OrderKind.CustomBuild) return true
+    if (OrderRequirement.ReinstallSystem in order.requirements) return true
+    val bootSlot = target.bootDisk ?: return false
+    val bootPart = target.parts[bootSlot] ?: return false
+    if (bootPart.system != DiskSystem.Reinstalled) return false
+    val diskSlots = ComputerPart.diskSlots + ComputerPart.HardDrive
+    return order.requirements.any { req ->
+        when (req) {
+            is OrderRequirement.FixLowDurability -> req.slot in diskSlots
+            is OrderRequirement.UpgradeStorage -> true
+            is OrderRequirement.ReachBenchmark -> {
+                val origIds = order.originalSnapshot?.parts
+                    ?.filter { it.slot in diskSlots && it.instanceId != 0L }
+                    ?.map { it.instanceId }?.toSet().orEmpty()
+                bootPart.instanceId == 0L || bootPart.instanceId !in origIds
+            }
+            else -> false
+        }
+    }
 }
 
 private fun orderRequiresThermalPaste(order: WorkshopOrder, target: RepairSession): Boolean {
@@ -1061,7 +1081,11 @@ private fun checkMultiSlotDurability(
     return null
 }
 
-private fun RepairSession.satisfiesRequirement(req: OrderRequirement, record: BenchmarkRecord?): Boolean = when (req) {
+private fun RepairSession.satisfiesRequirement(
+    req: OrderRequirement,
+    record: BenchmarkRecord?,
+    snap: OriginalBuildSnapshot? = null,
+): Boolean = when (req) {
     OrderRequirement.FixPowerShortage -> suppliedPowerWatts > 0 && hasEnoughPower
     OrderRequirement.FixCoolingShortage -> coolerCapacityWatts > 0 && hasEnoughCooling
     is OrderRequirement.FixLowDurability -> {
@@ -1069,7 +1093,11 @@ private fun RepairSession.satisfiesRequirement(req: OrderRequirement, record: Be
             ComputerPart.diskSlots + ComputerPart.HardDrive
         } else req.slot.compatibleSlots
         val workingParts = group.mapNotNull(::detectedPart)
-        workingParts.isNotEmpty() && workingParts.all { it.durability >= 80 }
+        workingParts.isNotEmpty() && workingParts.all { part ->
+            val orig = snap?.parts?.firstOrNull { it.instanceId != 0L && it.instanceId == part.instanceId }
+            val minDur = if (orig != null && !orig.wasBroken) minOf(80, orig.originalDurability) else 80
+            part.durability >= minDur
+        }
     }
     is OrderRequirement.FixLooseContact -> {
         val group = req.slot.compatibleSlots

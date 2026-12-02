@@ -140,12 +140,13 @@ class WorkshopOrdersTest {
         val (paid, eval) = with5090.submitOrder(501)
         assertTrue(eval.passed, eval.feedback)
         val invoice = assertNotNull(eval.invoice)
-        // 1★ reputation: markup 1.15× on capped RTX 4070 SUPER target price (¥3899), trade-in -50% RTX 3060, Medium labor ¥120
+        // 1★ reputation: markup 1.15× on capped RTX 4070 SUPER target price (¥3899), NO trade-in deduction, NO OS install fee, Medium labor ¥120
         val expectedParts = (Product.Rtx4070Super.price * 1.15).roundToInt()
-        val expectedTradeIn = (Product.Rtx3060.price * 0.5).roundToInt()
         val expectedLabor = 120
         val expectedXp = 10 + (Product.Rtx4070Super.price / 1000) // base 10 + floor(3899 / 1000) = 13
-        assertEquals(expectedParts - expectedTradeIn + expectedLabor, invoice.totalAmount)
+        assertEquals(expectedParts + expectedLabor, invoice.totalAmount)
+        assertTrue(invoice.lines.none { "系统安装费" in it.label })
+        assertTrue(invoice.lines.none { "以旧换新" in it.label })
         assertEquals(expectedXp, invoice.xpEarned)
         assertEquals(5_000 + invoice.totalAmount, paid.balance)
         assertEquals(expectedXp, paid.reputationXp)
@@ -396,10 +397,57 @@ class WorkshopOrdersTest {
         val invoice = assertNotNull(eval.invoice)
         val expectedPsuBill = (Product.Psu650Gold.price * 1.1).roundToInt()
         val expectedCoolerBill = (Product.CoolerAk620.price * 1.1).roundToInt()
-        val expectedPsuTradeIn = (Product.Psu500Bronze.price * 0.5).roundToInt()
-        val expectedCoolerTradeIn = (Product.CoolerAxp90.price * 0.5).roundToInt()
-        val expectedTotal = expectedPsuBill + expectedCoolerBill - expectedPsuTradeIn - expectedCoolerTradeIn + PasteChargePerUse + 100
+        val expectedTotal = expectedPsuBill + expectedCoolerBill + PasteChargePerUse + 100
         assertEquals(expectedTotal, invoice.totalAmount)
+    }
+
+    @Test
+    fun replacingBrokenNvmeIntoSecondaryM2SlotPassesAndChargesOsInstallFee() {
+        val origParts = mapOf(
+            ComputerPart.Chassis to Product.Frame4000D.newPart().copy(instanceId = 1301L),
+            ComputerPart.SidePanel to Product.Frame4000D.newPart().copy(instanceId = 1302L),
+            ComputerPart.Motherboard to Product.RogZ790A.newPart().copy(durability = 95, instanceId = 1303L),
+            ComputerPart.Processor to Product.I5_13600KF.newPart().copy(durability = 90, hasPaste = true, instanceId = 1304L),
+            ComputerPart.Cooler to Product.CoolerAk620.newPart().copy(durability = 90, instanceId = 1305L),
+            ComputerPart.MemoryLeft to Product.HynixDdr5_16G_5600.newPart().copy(durability = 90, instanceId = 1306L),
+            ComputerPart.SolidStateDrive to Product.Samsung990Evo_1T.newPart().copy(durability = 6, system = DiskSystem.Original, instanceId = 1307L),
+            ComputerPart.PowerSupply to Product.Focus850White.newPart().copy(durability = 90, instanceId = 1308L),
+            ComputerPart.GraphicsCard to Product.Rtx4060.newPart().copy(durability = 90, instanceId = 1309L),
+            ComputerPart.MotherboardCable to Product.BoardLead.newPart().copy(instanceId = 1310L),
+            ComputerPart.GraphicsCable to Product.VideoLead.newPart().copy(instanceId = 1311L),
+        )
+        val order = WorkshopOrder(
+            id = 950,
+            difficulty = OrderDifficulty.Medium,
+            kind = OrderKind.RepairOrUpgrade,
+            customerName = "程序员阿远",
+            title = "固态损坏换新",
+            description = "找不到启动盘",
+            requirements = listOf(OrderRequirement.FixLowDurability(ComputerPart.SolidStateDrive)),
+            customerBuild = StoredComputer(ComputerAssembly(origParts.keys), origParts, ComputerPart.SolidStateDrive),
+            originalSnapshot = OriginalBuildSnapshot.fromParts(origParts),
+        )
+        // Install brand-new 100-durability Samsung 990 EVO 1TB into M.2_2 (SolidStateDrive2) and reinstall OS
+        val replacedParts = (origParts - ComputerPart.SolidStateDrive) + (
+            ComputerPart.SolidStateDrive2 to Product.Samsung990Evo_1T.newPart().copy(durability = 100, system = DiskSystem.Reinstalled)
+            )
+        val session = RepairSession(balance = 2_000, reputationStars = 0, hasSystemUsb = true, availableOrders = listOf(order))
+            .acceptOrder(950, 0)
+            .updateBench(0) {
+                it.copy(
+                    assembly = ComputerAssembly(installed = replacedParts.keys),
+                    parts = replacedParts,
+                    preferredDisk = ComputerPart.SolidStateDrive2,
+                )
+            }
+            .markBootVerified()
+
+        val (_, eval) = session.submitOrder(950)
+        assertTrue(eval.passed, eval.feedback)
+        val invoice = assertNotNull(eval.invoice)
+        val expectedDriveBill = (Product.Samsung990Evo_1T.price * 1.10).roundToInt()
+        assertEquals(expectedDriveBill + OsInstallBaseFee + 100, invoice.totalAmount)
+        assertTrue(invoice.lines.any { "系统安装费" in it.label })
     }
 
     @Test

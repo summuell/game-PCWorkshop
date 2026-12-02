@@ -231,11 +231,14 @@ internal fun staticMemoryScore(modules: List<HardwarePart>): Int {
     return (rate * 1.3 + minOf(capacity, 64) * 52).roundToInt()
 }
 
-internal fun staticDriveScore(drive: HardwarePart, slot: ComputerPart): Int =
-    storageScore(drive, slot).second
+internal fun staticDriveScore(drive: HardwarePart, slot: ComputerPart): Int {
+    // Slot-agnostic static spec so installing the same NVMe SSD in M.2_2/M.2_3 is not flagged as a downgrade.
+    val nativeSlot = if (slot in ComputerPart.diskSlots) ComputerPart.SolidStateDrive else slot
+    return storageScore(drive, nativeSlot).second
+}
 
 internal fun staticStorageSummaryScore(drives: List<Pair<ComputerPart, HardwarePart>>): Int =
-    drives.maxOfOrNull { (slot, drive) -> storageScore(drive, slot).second } ?: 0
+    drives.maxOfOrNull { (slot, drive) -> staticDriveScore(drive, slot) } ?: 0
 
 private fun graphicsScore(card: HardwarePart): Int = when (card.product) {
     Product.Rx6600 -> 8_000
