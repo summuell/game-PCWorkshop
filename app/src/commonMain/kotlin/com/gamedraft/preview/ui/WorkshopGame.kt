@@ -284,7 +284,7 @@ private fun StartScreen(onStart: () -> Unit) {
                 ))
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     GameText("电脑维修", fontSize = 28, modifier = Modifier.semantics { heading() })
-                    GameText("PC WORKSHOP", fontSize = 11, color = AccentCyan)
+                    GameText("PC WORKSHOP · v0.5.2", fontSize = 11, color = AccentCyan)
                 }
             }
             GameButton("开始游戏", onStart, Modifier.widthIn(min = 144.dp), primary = true)

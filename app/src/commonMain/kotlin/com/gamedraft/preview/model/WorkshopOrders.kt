@@ -662,7 +662,6 @@ private fun RepairSession.buildSubmissionInvoice(order: WorkshopOrder, target: R
     } else {
         val reqs = order.requirements
         val hasBenchmarkUpgrade = reqs.any { it is OrderRequirement.ReachBenchmark }
-        val tradeInSlots = mutableSetOf<ComputerPart>()
 
         if (hasBenchmarkUpgrade) {
             // Upgrade-to-benchmark: bill all parts that are NOT retained healthy originals, capped by order.budgetCap
@@ -681,8 +680,6 @@ private fun RepairSession.buildSubmissionInvoice(order: WorkshopOrder, target: R
                 partsTotal += if (isRepairedBroken) allowed else (allowed * markup).roundToInt()
             }
             if (partsTotal > 0) lines += InvoiceLine("配件费 · 性能升级", partsTotal)
-            // Any healthy original removed for the upgrade counts as trade-in
-            tradeInSlots += snap.parts.filter { !it.wasBroken }.map { it.slot }
         } else {
             // Per-requirement billing (only required categories!)
             val brokenReqs = reqs.filterIsInstance<OrderRequirement.FixLowDurability>().map { it.slot }.toSet()
@@ -725,7 +722,6 @@ private fun RepairSession.buildSubmissionInvoice(order: WorkshopOrder, target: R
                 } ?: 0
                 val cap = maxOf(if (gpuBroken) origGpu?.shopPrice ?: 0 else 0, targetCap)
                 billSinglePart("显卡", deliveredGpu, origGpu, cap)
-                if (gpuUpgrade != null) tradeInSlots += ComputerPart.graphicsSlots
             }
 
             // CPU
@@ -740,7 +736,6 @@ private fun RepairSession.buildSubmissionInvoice(order: WorkshopOrder, target: R
                 } ?: 0
                 val cap = maxOf(if (cpuBroken) origCpu?.shopPrice ?: 0 else 0, targetCap)
                 billSinglePart("处理器", deliveredCpu, origCpu, cap)
-                if (cpuUpgrade != null) tradeInSlots += ComputerPart.Processor
             }
 
             // Motherboard
@@ -761,7 +756,6 @@ private fun RepairSession.buildSubmissionInvoice(order: WorkshopOrder, target: R
                 } else 0
                 val cap = maxOf(if (psuBroken) origPsu?.shopPrice ?: 0 else 0, targetCap)
                 billSinglePart("电源", target.parts[ComputerPart.PowerSupply], origPsu, cap)
-                if (fixPower) tradeInSlots += ComputerPart.PowerSupply
             }
 
             // Cooler
@@ -776,14 +770,12 @@ private fun RepairSession.buildSubmissionInvoice(order: WorkshopOrder, target: R
                 } else 0
                 val cap = maxOf(if (coolerBroken) origCooler?.shopPrice ?: 0 else 0, targetCap)
                 billSinglePart("散热器", target.parts[ComputerPart.Cooler], origCooler, cap)
-                if (fixCooling) tradeInSlots += ComputerPart.Cooler
             }
 
             // Case
             if (caseChange != null) {
                 val targetCap = Product.entries.firstOrNull { it.caseStyle == caseChange.targetStyle }?.price ?: 0
                 billSinglePart("机箱", target.parts[ComputerPart.Chassis], null, targetCap)
-                tradeInSlots += ComputerPart.Chassis
             }
 
             // RAM (broken or expansion)
@@ -813,7 +805,6 @@ private fun RepairSession.buildSubmissionInvoice(order: WorkshopOrder, target: R
                     ramTotal += if (isRepaired) allowed else (allowed * markup).roundToInt()
                 }
                 if (ramTotal > 0) lines += InvoiceLine("配件费 · 内存", ramTotal)
-                if (ramUpgrade != null) tradeInSlots += ComputerPart.memorySlots
             }
 
             // Storage (broken or expansion)
@@ -841,7 +832,6 @@ private fun RepairSession.buildSubmissionInvoice(order: WorkshopOrder, target: R
                     diskTotal += if (isRepaired) allowed else (allowed * markup).roundToInt()
                 }
                 if (diskTotal > 0) lines += InvoiceLine("配件费 · 硬盘", diskTotal)
-                if (storageUpgrade != null) tradeInSlots += diskSlots
             }
         }
 
