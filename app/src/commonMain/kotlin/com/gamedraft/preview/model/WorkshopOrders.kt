@@ -1687,6 +1687,20 @@ internal object OrderGenerator {
     private fun cpuShortLabel(product: Product): String =
         product.model.removePrefix("Intel Core ").removePrefix("AMD ")
 
+    private fun missingBudgetHint(refProd: Product, cap: Int): String =
+        "（原机装的是 ${refProd.model}，补配预算封顶 ${yuan(cap)}）"
+
+    private fun flexBudgetHint(origProd: Product, maxOffset: Int = 3): String {
+        val tiers = catalogTiersFor(origProd.category)
+        val maxProd = tiers.getOrElse((productTierIndex(origProd) + maxOffset).coerceAtMost(tiers.lastIndex)) { origProd }
+        return "（最高接受至 ${maxProd.model} 档次，配件预算封顶 ${yuan(maxProd.price)}）"
+    }
+
+    private fun blindMissingCapFor(refProd: Product): Int {
+        val tiers = catalogTiersFor(refProd.category)
+        return tiers.getOrElse((productTierIndex(refProd) + 3).coerceAtMost(tiers.lastIndex)) { refProd }.price
+    }
+
     private fun brokenPhrasingFor(slot: ComputerPart, rng: Random): String = when (slot) {
         in ComputerPart.graphicsSlots -> lowDurabilityGpuPhrasings[rng.nextInt(lowDurabilityGpuPhrasings.size)]
         in ComputerPart.memorySlots -> lowDurabilityRamPhrasings[rng.nextInt(lowDurabilityRamPhrasings.size)]
@@ -1760,7 +1774,7 @@ internal object OrderGenerator {
                 builder.breakExistingPart(slot)
                 val origTier = productTierIndex(origProduct)
                 reqs += OrderRequirement.FlexibleReplace(slot, origTier, maxTierOffset = 3)
-                clauses += flexibleReplacePhrasings(slot.label).let { it[rng.nextInt(it.size)] }
+                clauses += flexibleReplacePhrasings(slot.label).let { it[rng.nextInt(it.size)] } + flexBudgetHint(origProduct)
                 title = "平价随心换件 · ${slot.label}"
             }
             "broken_part" -> {
@@ -1812,19 +1826,19 @@ internal object OrderGenerator {
                         val curGb = builder.totalRamGb()
                         val targetGb = if (curGb >= 32) 64 else 32
                         reqs += OrderRequirement.UpgradeRam(targetGb)
-                        clauses += upgradeRamPhrasings(targetGb).let { it[rng.nextInt(it.size)] }
                         val addSticks = ((targetGb - curGb).coerceAtLeast(16) / 16).coerceAtLeast(1)
                         val refStick = builder.productAt(ComputerPart.MemoryLeft) ?: Product.SamsungDdr4_16G_3200
                         budgetCap = (refStick.price * addSticks * 1.3).roundToInt()
+                        clauses += upgradeRamPhrasings(targetGb).let { it[rng.nextInt(it.size)] } + "（配件预算封顶 ${yuan(budgetCap)}）"
                         title = "内存扩容至 ${targetGb}GB"
                     }
                     3 -> {
                         val curGb = builder.totalStorageGb()
                         val targetGb = if (curGb >= 2000) 4000 else 2000
                         reqs += OrderRequirement.UpgradeStorage(targetGb)
-                        clauses += upgradeStoragePhrasings(targetGb).let { it[rng.nextInt(it.size)] }
                         val refDrive = if (targetGb >= 4000) Product.WdSn850x_4T else Product.WdSn770_2T
                         budgetCap = (refDrive.price * 1.25).roundToInt()
+                        clauses += upgradeStoragePhrasings(targetGb).let { it[rng.nextInt(it.size)] } + "（配件预算封顶 ${yuan(budgetCap)}）"
                         title = "硬盘扩容至 ${targetGb / 1000}TB"
                     }
                     else -> {
@@ -1847,8 +1861,9 @@ internal object OrderGenerator {
                 val refProduct = builder.productAt(slot) ?: Product.Rtx4060
                 builder.removePart(slot)
                 if (slot == ComputerPart.Cooler) builder.clearCpuPaste()
-                reqs += OrderRequirement.ReplaceMissingPart(slot, (refProduct.price * 1.25).roundToInt())
-                clauses += missingPartStoryPhrasings(slot.label).let { it[rng.nextInt(it.size)] }
+                val cap = (refProduct.price * 1.25).roundToInt()
+                reqs += OrderRequirement.ReplaceMissingPart(slot, cap)
+                clauses += missingPartStoryPhrasings(slot.label).let { it[rng.nextInt(it.size)] } + missingBudgetHint(refProduct, cap)
                 title = "补装缺失${slot.label}"
             }
             "power" -> {
@@ -1944,8 +1959,9 @@ internal object OrderGenerator {
                     val refProd = builder.productAt(slot) ?: Product.Rtx4060
                     builder.removePart(slot)
                     if (slot == ComputerPart.Cooler) builder.clearCpuPaste()
-                    reqs += OrderRequirement.ReplaceMissingPart(slot, (refProd.price * 1.25).roundToInt())
-                    clauses += missingPartStoryPhrasings(slot.label).let { it[rng.nextInt(it.size)] }
+                    val cap = (refProd.price * 1.25).roundToInt()
+                    reqs += OrderRequirement.ReplaceMissingPart(slot, cap)
+                    clauses += missingPartStoryPhrasings(slot.label).let { it[rng.nextInt(it.size)] } + missingBudgetHint(refProd, cap)
                 }
                 if (missingCount == 1) {
                     // Add a secondary fault to keep 2★ depth
@@ -2003,7 +2019,7 @@ internal object OrderGenerator {
                 val origProd = builder.productAt(flexSlot) ?: Product.Rtx4060
                 builder.breakExistingPart(flexSlot)
                 reqs += OrderRequirement.FlexibleReplace(flexSlot, productTierIndex(origProd), maxTierOffset = 3)
-                clauses += flexibleReplacePhrasings(flexSlot.label).let { it[rng.nextInt(it.size)] }
+                clauses += flexibleReplacePhrasings(flexSlot.label).let { it[rng.nextInt(it.size)] } + flexBudgetHint(origProd)
 
                 val extraOptions = buildList {
                     if (flexSlot != ComputerPart.Cooler && flexSlot != ComputerPart.Processor) add("paste")
@@ -2026,14 +2042,14 @@ internal object OrderGenerator {
                     "ram_up" -> {
                         val targetGb = if (builder.totalRamGb() >= 32) 64 else 32
                         reqs += OrderRequirement.UpgradeRam(targetGb)
-                        clauses += upgradeRamPhrasings(targetGb).let { it[rng.nextInt(it.size)] }
                         budgetCap = ((builder.productAt(ComputerPart.MemoryLeft)?.price ?: 399) * 2 * 1.25).roundToInt()
+                        clauses += upgradeRamPhrasings(targetGb).let { it[rng.nextInt(it.size)] } + "（配件预算封顶 ${yuan(budgetCap)}）"
                     }
                     "storage_up" -> {
                         val targetGb = if (builder.totalStorageGb() >= 2000) 4000 else 2000
                         reqs += OrderRequirement.UpgradeStorage(targetGb)
-                        clauses += upgradeStoragePhrasings(targetGb).let { it[rng.nextInt(it.size)] }
                         budgetCap = ((if (targetGb >= 4000) Product.WdSn850x_4T.price else Product.Pro990_2T.price) * 1.2).roundToInt()
+                        clauses += upgradeStoragePhrasings(targetGb).let { it[rng.nextInt(it.size)] } + "（配件预算封顶 ${yuan(budgetCap)}）"
                     }
                     else -> {
                         val looseSlot = listOf(ComputerPart.MotherboardCable, ComputerPart.GraphicsCable, ComputerPart.MemoryLeft)
@@ -2137,18 +2153,18 @@ internal object OrderGenerator {
                         val curGb = builder.totalRamGb()
                         val targetGb = if (curGb >= 32) 64 else 32
                         reqs += OrderRequirement.UpgradeRam(targetGb)
-                        clauses += upgradeRamPhrasings(targetGb).let { it[rng.nextInt(it.size)] }
                         val stickPrice = builder.productAt(ComputerPart.MemoryLeft)?.price ?: Product.HynixDdr5_16G_5600.price
                         val neededSticks = if ("dead_ram" in chosenFaults) 2 else 1
                         budgetCap = (stickPrice * neededSticks * 1.3).roundToInt()
+                        clauses += upgradeRamPhrasings(targetGb).let { it[rng.nextInt(it.size)] } + "（配件预算封顶 ${yuan(budgetCap)}）"
                     }
                     1 -> {
                         val curGb = builder.totalStorageGb()
                         val targetGb = if (curGb >= 2000) 4000 else 2000
                         reqs += OrderRequirement.UpgradeStorage(targetGb)
-                        clauses += upgradeStoragePhrasings(targetGb).let { it[rng.nextInt(it.size)] }
                         val refPrice = if (targetGb >= 4000) Product.Pro990_4T.price else Product.Pro990_2T.price
                         budgetCap = (refPrice * 1.2).roundToInt()
+                        clauses += upgradeStoragePhrasings(targetGb).let { it[rng.nextInt(it.size)] } + "（配件预算封顶 ${yuan(budgetCap)}）"
                     }
                     2 -> {
                         val gpus = catalogTiersFor(ShopCategory.Graphics)
@@ -2238,7 +2254,7 @@ internal object OrderGenerator {
         val origProd = builder.productAt(primarySlot) ?: Product.Rtx4070Super
         builder.breakExistingPart(primarySlot)
         reqs += OrderRequirement.FlexibleReplace(primarySlot, productTierIndex(origProd), maxTierOffset = 3)
-        clauses += flexibleReplacePhrasings(primarySlot.label).let { it[rng.nextInt(it.size)] }
+        clauses += flexibleReplacePhrasings(primarySlot.label).let { it[rng.nextInt(it.size)] } + flexBudgetHint(origProd)
 
         // Secondary: missing part or broken part + paste/loose
         val secondarySlot = listOf(ComputerPart.MemoryLeft, ComputerPart.Cooler, ComputerPart.PowerSupply)
@@ -2247,8 +2263,9 @@ internal object OrderGenerator {
         if (rng.nextBoolean()) {
             builder.removePart(secondarySlot)
             if (secondarySlot == ComputerPart.Cooler) builder.clearCpuPaste()
-            reqs += OrderRequirement.ReplaceMissingPart(secondarySlot, (secProd.price * 1.25).roundToInt())
-            clauses += missingPartStoryPhrasings(secondarySlot.label).let { it[rng.nextInt(it.size)] }
+            val secCap = (secProd.price * 1.25).roundToInt()
+            reqs += OrderRequirement.ReplaceMissingPart(secondarySlot, secCap)
+            clauses += missingPartStoryPhrasings(secondarySlot.label).let { it[rng.nextInt(it.size)] } + missingBudgetHint(secProd, secCap)
         } else {
             builder.breakExistingPart(secondarySlot)
             reqs += OrderRequirement.FixLowDurability(secondarySlot)
@@ -2310,7 +2327,9 @@ internal object OrderGenerator {
             " " + changeCasePhrasings(style).let { it[rng.nextInt(it.size)] }
         } else ""
 
-        val desc = customBuildBenchmarkPhrasings(targetParts.joinToString("、")).let { it[rng.nextInt(it.size)] } + extraStyle
+        val budgetCap = (referenceCost * 1.2).roundToInt()
+        val desc = customBuildBenchmarkPhrasings(targetParts.joinToString("、")).let { it[rng.nextInt(it.size)] } +
+            "（整机配件预算封顶 ${yuan(budgetCap)}）" + extraStyle
         return WorkshopOrder(
             id = id,
             difficulty = OrderDifficulty.Hard,
@@ -2321,7 +2340,7 @@ internal object OrderGenerator {
             requirements = reqs,
             customerBuild = null,
             originalSnapshot = null,
-            budgetCap = (referenceCost * 1.2).roundToInt(),
+            budgetCap = budgetCap,
         )
     }
 
@@ -2362,7 +2381,9 @@ internal object OrderGenerator {
         }
 
         val (stored, snap) = builder.buildWithSnapshot()
-        val desc = upgradeBenchmarkPhrasings(targetText).let { it[rng.nextInt(it.size)] }
+        val budgetCap = (referenceCost * 1.2).roundToInt()
+        val desc = upgradeBenchmarkPhrasings(targetText).let { it[rng.nextInt(it.size)] } +
+            "（升级配件预算封顶 ${yuan(budgetCap)}）"
         return WorkshopOrder(
             id = id,
             difficulty = OrderDifficulty.Hard,
@@ -2373,7 +2394,7 @@ internal object OrderGenerator {
             requirements = reqs,
             customerBuild = stored,
             originalSnapshot = snap,
-            budgetCap = (referenceCost * 1.2).roundToInt(),
+            budgetCap = budgetCap,
         )
     }
 
@@ -2433,7 +2454,7 @@ internal object OrderGenerator {
                         val refProd = builder.productAt(mSlot) ?: Product.HynixDdr5_16G_5600
                         builder.removePart(mSlot)
                         if (mSlot == ComputerPart.Cooler) builder.clearCpuPaste()
-                        reqs += OrderRequirement.ReplaceMissingPart(mSlot, (refProd.price * 1.25).roundToInt())
+                        reqs += OrderRequirement.ReplaceMissingPart(mSlot, blindMissingCapFor(refProd))
                         touchedSlots += mSlot
                         if (mSlot == ComputerPart.GraphicsCard) touchedSlots += ComputerPart.GraphicsCable
                     }

@@ -636,8 +636,19 @@ class WorkshopOrdersTest {
                 order.customerBuild?.parts?.get(ComputerPart.GraphicsCard)?.product?.let { seenGpus += it }
                 for (req in order.requirements) {
                     if (req is OrderRequirement.UpgradeGpu) seenUpgradeGpus += req.minLabel
-                    if (req is OrderRequirement.FlexibleReplace) sawFlexible = true
-                    if (req is OrderRequirement.ReplaceMissingPart) sawMissing = true
+                    if (req is OrderRequirement.FlexibleReplace) {
+                        sawFlexible = true
+                        assertTrue("预算封顶" in order.description, "FlexibleReplace must state budget cap: ${order.description}")
+                    }
+                    if (req is OrderRequirement.ReplaceMissingPart) {
+                        sawMissing = true
+                        if (!order.title.startsWith("盲检排障")) {
+                            assertTrue("预算封顶" in order.description, "Non-blind ReplaceMissingPart must state budget cap: ${order.description}")
+                        }
+                    }
+                    if (req is OrderRequirement.UpgradeRam || req is OrderRequirement.UpgradeStorage || req is OrderRequirement.ReachBenchmark) {
+                        assertTrue("预算封顶" in order.description, "Capped upgrade/benchmark must state budget cap: ${order.description}")
+                    }
                 }
                 if (order.difficulty == OrderDifficulty.Hard && order.title.startsWith("盲检排障")) {
                     sawBlindPersona = true
