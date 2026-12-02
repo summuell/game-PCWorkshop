@@ -1,5 +1,7 @@
 package com.gamedraft.preview
 
+import kotlin.math.roundToInt
+
 private const val MinimumWorkingDurability = 50
 
 internal data class HardwareSpecification(
@@ -19,6 +21,7 @@ internal data class HardwarePart(
     val hasPaste: Boolean = false,
     val looseContact: Boolean = false,
     val instanceId: Long = 0L,
+    val costBasis: Int = 0,
 ) {
     val working: Boolean
         get() = durability >= MinimumWorkingDurability
@@ -102,6 +105,7 @@ internal data class RepairSession(
     val reputationStars: Int = 0,
     val reputationXp: Int = 0,
     val workbenchLevel: Int = 1,
+    val supplyChannelLevel: Int = 0,
     val activeBenchIndex: Int = 0,
     val benches: List<WorkbenchSlot> = defaultBenches(workbenchLevel, assembly, parts, preferredDisk),
     val screwdriver: ScrewdriverTier = ScrewdriverTier.Starter,
@@ -241,11 +245,20 @@ internal data class RepairSession(
         return copy(balance = balance + value, warehouse = warehouse.filterNot { it.id == id })
     }
 
-    fun canBuy(product: Product): Boolean = (balance - product.price) >= MaxDebtLimit
+    val supplyDiscountPercent: Int
+        get() = SupplyChannelTier.forLevel(supplyChannelLevel).discountPercent
+
+    fun purchasePrice(product: Product): Int {
+        val discount = supplyDiscountPercent
+        return if (discount <= 0) product.price else (product.price * (100 - discount) / 100.0).roundToInt()
+    }
+
+    fun canBuy(product: Product): Boolean = (balance - purchasePrice(product)) >= MaxDebtLimit
 
     fun buy(product: Product): RepairSession {
         if (!canBuy(product)) return this
-        return receive(product).copy(balance = balance - product.price)
+        val paid = purchasePrice(product)
+        return receive(product, paid).copy(balance = balance - paid)
     }
 
     fun visibleUpgrades(): List<ShopTool> = buildList {
@@ -272,6 +285,15 @@ internal data class RepairSession(
                 2 -> ShopTool.WorkbenchLv3
                 3 -> ShopTool.WorkbenchLv4
                 else -> ShopTool.WorkbenchLv5
+            },
+        )
+        add(
+            when (supplyChannelLevel) {
+                0 -> ShopTool.SupplyLv1
+                1 -> ShopTool.SupplyLv2
+                2 -> ShopTool.SupplyLv3
+                3 -> ShopTool.SupplyLv4
+                else -> ShopTool.SupplyLv5
             },
         )
         add(
@@ -335,6 +357,7 @@ internal data class RepairSession(
             tool.reputationTier != null ->
                 reputationStars == tool.reputationTier.stars - 1 && reputationXp >= tool.reputationTier.requiredXp
             tool.workbenchTier != null -> workbenchLevel == tool.workbenchTier.level - 1
+            tool.supplyTier != null -> supplyChannelLevel == tool.supplyTier.level - 1
             tool.driverTier != null -> screwdriver.level == tool.driverTier.level - 1
             tool.powerMeterTier != null -> powerMeterLevel == tool.powerMeterTier.level - 1
             tool.thermalMeterTier != null -> thermalMeterLevel == tool.thermalMeterTier.level - 1
@@ -358,6 +381,7 @@ internal data class RepairSession(
                 val expanded = allBenches() + (workbenchLevel until newLevel).map { WorkbenchSlot(it) }
                 copy(balance = nextBalance, workbenchLevel = newLevel, benches = expanded)
             }
+            tool.supplyTier != null -> copy(balance = nextBalance, supplyChannelLevel = tool.supplyTier.level)
             tool.driverTier != null -> copy(balance = nextBalance, screwdriver = tool.driverTier)
             tool.powerMeterTier != null -> copy(balance = nextBalance, powerMeterLevel = tool.powerMeterTier.level)
             tool.thermalMeterTier != null -> copy(balance = nextBalance, thermalMeterLevel = tool.thermalMeterTier.level)
@@ -367,8 +391,8 @@ internal data class RepairSession(
         }
     }
 
-    private fun receive(product: Product): RepairSession =
-        copy(inventory = listOf(newItem(product.slot, product.newPart())) + inventory)
+    private fun receive(product: Product, costBasis: Int = product.price): RepairSession =
+        copy(inventory = listOf(newItem(product.slot, product.newPart().copy(costBasis = costBasis))) + inventory)
 
     private fun newItem(type: ComputerPart, part: HardwarePart): InventoryItem {
         val largest = maxOf(inventory.maxOfOrNull { it.id } ?: 0, warehouse.maxOfOrNull { it.id } ?: 0)
@@ -653,6 +677,7 @@ internal data class RepairSession(
         add("ReputationStars=$reputationStars")
         add("ReputationXp=$reputationXp")
         add("WorkbenchLevel=$workbenchLevel")
+        add("SupplyChannelLevel=$supplyChannelLevel")
         add("ActiveBench=$activeBenchIndex")
         add("Screwdriver=${screwdriver.name}")
         add("PasteUses=$pasteUsesRemaining")
@@ -798,6 +823,8 @@ internal data class RepairSession(
                 reputationXp = entries.firstOrNull { it.startsWith("ReputationXp=") }
                     ?.substringAfter('=')?.toIntOrNull()?.coerceAtLeast(0) ?: 0,
                 workbenchLevel = workbenchLevel,
+                supplyChannelLevel = entries.firstOrNull { it.startsWith("SupplyChannelLevel=") }
+                    ?.substringAfter('=')?.toIntOrNull()?.coerceIn(0, 5) ?: 0,
                 activeBenchIndex = activeBenchIndex,
                 benches = restoredBenches,
                 screwdriver = entries.firstOrNull { it.startsWith("Screwdriver=") }
@@ -902,7 +929,7 @@ private fun decodeComputer(entries: List<String>): StoredComputer {
 }
 
 private fun HardwarePart.encode(): String = with(specification) {
-    listOf(product?.name.orEmpty(), durability, system.name, performanceTier, capacityGb, memoryRateMt, powerWatts, hasPaste, looseContact, instanceId).joinToString("|")
+    listOf(product?.name.orEmpty(), durability, system.name, performanceTier, capacityGb, memoryRateMt, powerWatts, hasPaste, looseContact, instanceId, costBasis).joinToString("|")
 }
 
 private fun decodePart(fields: List<String>, start: Int): HardwarePart {
@@ -915,5 +942,6 @@ private fun decodePart(fields: List<String>, start: Int): HardwarePart {
         fields.getOrNull(start+7)?.toBoolean() ?: false,
         fields.getOrNull(start+8)?.toBoolean() ?: false,
         fields.getOrNull(start+9)?.toLongOrNull() ?: 0L,
+        fields.getOrNull(start+10)?.toIntOrNull() ?: 0,
     )
 }

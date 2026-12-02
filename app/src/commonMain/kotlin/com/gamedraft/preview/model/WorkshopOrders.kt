@@ -41,8 +41,11 @@ internal data class SettlementInvoice(
     val xpEarned: Int = 0,
     val orderTotalAmount: Int = totalAmount,
     val selfSales: List<SelfSaleRecord> = emptyList(),
+    val expenseLines: List<InvoiceLine> = emptyList(),
 ) {
     val selfSalesTotal: Int get() = selfSales.sumOf { it.price }
+    val expenseTotal: Int get() = expenseLines.sumOf { it.amount }
+    val netProfit: Int get() = totalAmount - expenseTotal
 }
 
 internal data class OriginalPartRecord(
@@ -947,8 +950,9 @@ private fun RepairSession.buildSubmissionInvoice(order: WorkshopOrder, target: R
         // Replaced/retired customer parts belong to the shopkeeper at no trade-in cost.
     }
 
-    // Thermal paste consumable charge (¥6) only when order requirements inevitably disturb CPU/Cooler/Board
-    if (orderRequiresThermalPaste(order, target)) {
+    // Thermal paste consumable charge (¥20) only when order requirements inevitably disturb CPU/Cooler/Board
+    val pasteUsed = orderRequiresThermalPaste(order, target)
+    if (pasteUsed) {
         lines += InvoiceLine("耗材费 · CPU 硅脂", PasteChargePerUse)
     }
 
@@ -962,6 +966,25 @@ private fun RepairSession.buildSubmissionInvoice(order: WorkshopOrder, target: R
     val labor = laborFeeFor(order.difficulty)
     lines += InvoiceLine("工时费 (${order.difficulty.label} · ${reputationStars}★)", labor)
 
+    // Collect actual shopkeeper expenses (purchase cost basis of newly installed parts + paste cost)
+    val expenseLines = mutableListOf<InvoiceLine>()
+    val origInstanceIds = snap?.parts?.map { it.instanceId }?.filter { it != 0L }?.toSet().orEmpty()
+    val installedEntries = target.parts.entries
+        .filter { (slot, _) -> slot != ComputerPart.SidePanel }
+        .filter { (_, part) -> snap == null || part.instanceId == 0L || part.instanceId !in origInstanceIds }
+        .sortedBy { (slot, _) -> slot.inventoryOrder }
+    val expenseByLabel = linkedMapOf<String, Int>()
+    for ((slot, part) in installedEntries) {
+        val key = if (part.costBasis > 0) "进货 · ${slot.label}" else "库存复用 · ${slot.label}"
+        expenseByLabel[key] = (expenseByLabel[key] ?: 0) + part.costBasis
+    }
+    for ((label, cost) in expenseByLabel) {
+        expenseLines += InvoiceLine(label, cost)
+    }
+    if (pasteUsed) {
+        expenseLines += InvoiceLine("耗材 · CPU 硅脂", PasteCostPerUse)
+    }
+
     val orderTotal = lines.sumOf { it.amount }
     val xpEarned = order.difficulty.xpReward + (effectivePartsBaseCost / 1000)
 
@@ -973,6 +996,7 @@ private fun RepairSession.buildSubmissionInvoice(order: WorkshopOrder, target: R
         totalAmount = orderTotal,
         xpEarned = xpEarned,
         orderTotalAmount = orderTotal,
+        expenseLines = expenseLines,
     )
 }
 

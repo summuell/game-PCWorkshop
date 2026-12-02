@@ -661,4 +661,78 @@ class WorkshopOrdersTest {
         assertTrue(sawMissing, "Expected ReplaceMissingPart orders to spawn")
         assertTrue(sawBlindPersona, "Expected BlindPersona 3★ mystery orders to spawn")
     }
+
+    @Test
+    fun supplyChannelDiscountReducesPurchaseCostWithoutReducingSellPriceAndShowsNetProfit() {
+        var session = RepairSession(balance = 500_000)
+        assertEquals(0, session.supplyChannelLevel)
+        assertEquals(0, session.supplyDiscountPercent)
+        assertEquals(Product.Rtx4060.price, session.purchasePrice(Product.Rtx4060))
+
+        // Upgrade Studio & Supply Channel to Lv.5 (20% off)
+        session = session
+            .buyTool(ShopTool.SupplyLv1)
+            .buyTool(ShopTool.StudioLv2).buyTool(ShopTool.SupplyLv2)
+            .buyTool(ShopTool.StudioLv3).buyTool(ShopTool.SupplyLv3)
+            .buyTool(ShopTool.StudioLv4).buyTool(ShopTool.SupplyLv4)
+            .buyTool(ShopTool.StudioLv5).buyTool(ShopTool.SupplyLv5)
+        assertEquals(5, session.supplyChannelLevel)
+        assertEquals(20, session.supplyDiscountPercent)
+
+        val discounted4060 = (Product.Rtx4060.price * 0.80).roundToInt() // 2079
+        assertEquals(discounted4060, session.purchasePrice(Product.Rtx4060))
+
+        // Tools are NOT discounted
+        val balBeforeTool = session.balance
+        session = session.buyTool(ShopTool.SystemUsb)
+        assertEquals(balBeforeTool - ShopTool.SystemUsb.price, session.balance)
+
+        // Buy RTX 4060 at 20% off -> costBasis recorded as discounted price
+        val balBeforeGpu = session.balance
+        session = session.buy(Product.Rtx4060)
+        assertEquals(balBeforeGpu - discounted4060, session.balance)
+        val boughtGpu = session.inventory.first { it.part.product == Product.Rtx4060 }
+        assertEquals(discounted4060, boughtGpu.part.costBasis)
+
+        // Save/restore preserves supplyChannelLevel and costBasis
+        val restored = RepairSession.restore(session.save())
+        assertEquals(5, restored.supplyChannelLevel)
+        assertEquals(discounted4060, restored.inventory.first { it.part.product == Product.Rtx4060 }.part.costBasis)
+
+        // Deliver in a FlexibleReplace order: revenue uses ORIGINAL base price (2599 * 1.10), expense uses discounted cost (2079)
+        val origParts = mapOf(
+            ComputerPart.Chassis to Product.Frame4000D.newPart().copy(instanceId = 3001L),
+            ComputerPart.SidePanel to Product.Frame4000D.newPart().copy(instanceId = 3002L),
+            ComputerPart.Motherboard to Product.RogZ790A.newPart().copy(durability = 90, instanceId = 3003L),
+            ComputerPart.Processor to Product.I5_13600KF.newPart().copy(durability = 85, hasPaste = true, instanceId = 3004L),
+            ComputerPart.Cooler to Product.CoolerAk620.newPart().copy(durability = 85, instanceId = 3005L),
+            ComputerPart.MemoryLeft to Product.HynixDdr5_16G_5600.newPart().copy(durability = 85, instanceId = 3006L),
+            ComputerPart.SolidStateDrive to Product.Samsung990Evo_1T.newPart().copy(durability = 85, system = DiskSystem.Original, instanceId = 3007L),
+            ComputerPart.PowerSupply to Product.Focus850White.newPart().copy(durability = 90, instanceId = 3008L),
+            ComputerPart.GraphicsCard to Product.Rtx4070Super.newPart().copy(durability = 15, instanceId = 3009L),
+            ComputerPart.MotherboardCable to Product.BoardLead.newPart().copy(instanceId = 3010L),
+            ComputerPart.GraphicsCable to Product.VideoLead.newPart().copy(instanceId = 3011L),
+        )
+        val order = WorkshopOrder(
+            id = 990,
+            difficulty = OrderDifficulty.Easy,
+            kind = OrderKind.RepairOrUpgrade,
+            customerName = "玩家阿哲",
+            title = "平价随心换件 · 显卡",
+            description = "随便换一个",
+            requirements = listOf(OrderRequirement.FlexibleReplace(ComputerPart.GraphicsCard, productTierIndex(Product.Rtx4070Super), 3)),
+            customerBuild = StoredComputer(ComputerAssembly(origParts.keys), origParts, ComputerPart.SolidStateDrive),
+            originalSnapshot = OriginalBuildSnapshot.fromParts(origParts),
+        )
+        val accepted = restored.copy(availableOrders = listOf(order)).acceptOrder(990, 0)
+            .updateBench(0) { it.copy(parts = it.parts + (ComputerPart.GraphicsCard to boughtGpu.part)) }
+            .markBootVerified()
+        val (_, eval) = accepted.submitOrder(990)
+        assertTrue(eval.passed, eval.feedback)
+        val invoice = assertNotNull(eval.invoice)
+        val expectedRevenue = (Product.Rtx4060.price * 1.10).roundToInt() + 50
+        assertEquals(expectedRevenue, invoice.totalAmount)
+        assertEquals(discounted4060, invoice.expenseTotal)
+        assertEquals(expectedRevenue - discounted4060, invoice.netProfit)
+    }
 }

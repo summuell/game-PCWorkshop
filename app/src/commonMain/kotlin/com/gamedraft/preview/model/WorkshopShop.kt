@@ -89,6 +89,19 @@ internal enum class WorkbenchTier(val level: Int, val benchCount: Int) {
     }
 }
 
+internal enum class SupplyChannelTier(val level: Int, val discountPercent: Int) {
+    Lv0(0, 0),
+    Lv1(1, 4),
+    Lv2(2, 8),
+    Lv3(3, 12),
+    Lv4(4, 16),
+    Lv5(5, 20);
+
+    companion object {
+        fun forLevel(level: Int): SupplyChannelTier = entries.firstOrNull { it.level == level } ?: Lv0
+    }
+}
+
 internal enum class ReputationTier(
     val stars: Int,
     val requiredStudioLevel: Int,
@@ -119,6 +132,7 @@ internal enum class ShopTool(
     val studioTier: StudioTier? = null,
     val reputationTier: ReputationTier? = null,
     val workbenchTier: WorkbenchTier? = null,
+    val supplyTier: SupplyChannelTier? = null,
     val driverTier: ScrewdriverTier? = null,
     val powerMeterTier: MeterTier? = null,
     val thermalMeterTier: MeterTier? = null,
@@ -146,6 +160,11 @@ internal enum class ShopTool(
     WorkbenchLv3("升级-工作台扩建 Lv.3", "工位扩充至 3 个 · 支持同时处理 3 台电脑", 6_000, workbenchTier = WorkbenchTier.Lv3, isUpgrade = true),
     WorkbenchLv4("升级-工作台扩建 Lv.4", "工位扩充至 4 个 · 支持同时处理 4 台电脑", 14_000, workbenchTier = WorkbenchTier.Lv4, isUpgrade = true),
     WorkbenchLv5("升级-工作台扩建 Lv.5", "工位扩充至 5 个 · 支持同时处理 5 台电脑", 26_000, workbenchTier = WorkbenchTier.Lv5, isUpgrade = true),
+    SupplyLv1("升级-进货渠道 Lv.1", "全部硬件配件进货优惠 4% · 对外售价仍按原价计算", 1_500, supplyTier = SupplyChannelTier.Lv1, isUpgrade = true),
+    SupplyLv2("升级-进货渠道 Lv.2", "全部硬件配件进货优惠 8% · 对外售价仍按原价计算", 4_500, supplyTier = SupplyChannelTier.Lv2, isUpgrade = true),
+    SupplyLv3("升级-进货渠道 Lv.3", "全部硬件配件进货优惠 12% · 对外售价仍按原价计算", 12_000, supplyTier = SupplyChannelTier.Lv3, isUpgrade = true),
+    SupplyLv4("升级-进货渠道 Lv.4", "全部硬件配件进货优惠 16% · 对外售价仍按原价计算", 28_000, supplyTier = SupplyChannelTier.Lv4, isUpgrade = true),
+    SupplyLv5("升级-进货渠道 Lv.5", "全部硬件配件进货优惠 20% · 对外售价仍按原价计算", 58_000, supplyTier = SupplyChannelTier.Lv5, isUpgrade = true),
     AdvancedDriver("升级-高级螺丝刀 Lv.2", "拆装螺丝 650 ms", 399, driverTier = ScrewdriverTier.Advanced, isUpgrade = true),
     ElectricDriver("升级-电动螺丝刀 Lv.3", "拆装螺丝 400 ms", 1_099, driverTier = ScrewdriverTier.Electric, isUpgrade = true),
     ProElectricDriver("升级-精密电动螺丝刀 Lv.4", "300 ms · 单件全部螺丝一次完成", 2_999, driverTier = ScrewdriverTier.ProElectric, isUpgrade = true),
@@ -173,6 +192,7 @@ internal enum class ShopTool(
         } else {
             reputationTier?.requiredStudioLevel
                 ?: workbenchTier?.level
+                ?: supplyTier?.level
                 ?: driverTier?.level
                 ?: powerMeterTier?.level
                 ?: thermalMeterTier?.level
@@ -188,6 +208,7 @@ internal enum class ShopTool(
 
 internal const val PasteTubeUses = 10
 internal const val PasteChargePerUse = 20
+internal const val PasteCostPerUse = 5
 internal const val OsInstallBaseFee = 80
 internal const val StartingBalance = 2_000
 internal const val MaxDebtLimit = -10_000

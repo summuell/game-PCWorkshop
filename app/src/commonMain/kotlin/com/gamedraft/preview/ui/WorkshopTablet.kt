@@ -426,8 +426,10 @@ internal fun WorkshopTablet(
                                 }
                             }
                             for (product in products) {
+                                val buyPrice = session.purchasePrice(product)
+                                val discountPct = session.supplyDiscountPercent
                                 val affordable = session.canBuy(product)
-                                val overdraft = affordable && session.balance < product.price
+                                val overdraft = affordable && session.balance < buyPrice
                                 Row(
                                     Modifier.fillMaxWidth().clip(CardShape)
                                         .background(Brush.horizontalGradient(listOf(PanelElevated, Panel)))
@@ -452,7 +454,18 @@ internal fun WorkshopTablet(
                                         GameText(product.detail, fontSize = 11, color = MutedText)
                                     }
                                     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        GameText(yuan(product.price), fontSize = 14, color = Amber)
+                                        if (discountPct > 0) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                GameText("-${discountPct}%", fontSize = 10, color = AccentGreen)
+                                                GameText(yuan(buyPrice), fontSize = 14, color = Amber)
+                                            }
+                                            GameText("原价 ${yuan(product.price)}", fontSize = 10, color = MutedText)
+                                        } else {
+                                            GameText(yuan(buyPrice), fontSize = 14, color = Amber)
+                                        }
                                         GameButton(
                                             when {
                                                 !affordable -> "超透支上限"
@@ -507,6 +520,7 @@ private fun SettlementInvoiceDialog(
 ) {
     val accent = if (invoice.isAbandon) DangerRed else AccentGreen
     val hasSelfSales = invoice.selfSales.isNotEmpty()
+    val profitColor = if (invoice.netProfit >= 0) AccentGreen else DangerRed
     Box(
         Modifier.fillMaxSize().background(Color(0xC2060A0F))
             .clickable(
@@ -518,7 +532,7 @@ private fun SettlementInvoiceDialog(
     ) {
         Column(
             Modifier
-                .width(360.dp)
+                .width(if (invoice.isAbandon) 360.dp else 540.dp)
                 .clip(CardShape)
                 .background(Brush.verticalGradient(listOf(PanelElevated, Panel)))
                 .border(1.5.dp, accent.copy(alpha = 0.85f), CardShape)
@@ -538,61 +552,137 @@ private fun SettlementInvoiceDialog(
                 GameText(invoice.title, fontSize = 15, color = accent)
                 GameText("客户 ${invoice.customerName}", fontSize = 11, color = MutedText)
             }
-            Column(
-                Modifier.fillMaxWidth().heightIn(max = 220.dp).clip(SmallShape).background(SlotBackground)
-                    .border(1.dp, Border, SmallShape).verticalScroll(rememberScrollState()).padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                for (line in invoice.lines) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        GameText(line.label, fontSize = 12, color = TextColor)
+            if (invoice.isAbandon) {
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = 220.dp).clip(SmallShape).background(SlotBackground)
+                        .border(1.dp, Border, SmallShape).verticalScroll(rememberScrollState()).padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    for (line in invoice.lines) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            GameText(line.label, fontSize = 12, color = TextColor)
+                            GameText(
+                                if (line.amount >= 0) "+${yuan(line.amount)}" else yuan(line.amount),
+                                fontSize = 12,
+                                color = if (line.amount >= 0) AccentGreen else DangerRed,
+                            )
+                        }
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().clip(SmallShape).background(Panel)
+                        .border(1.dp, accent.copy(alpha = 0.6f), SmallShape).padding(horizontal = 10.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GameText("总计扣除", fontSize = 13, color = TextColor)
+                    GameText(yuan(invoice.totalAmount), fontSize = 15, color = accent)
+                }
+            } else {
+                // Two-column layout: Left = Expenses (进货支出), Right = Income (客户收入)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    // Left column: Expenses
+                    Column(
+                        Modifier.weight(1f).clip(SmallShape).background(SlotBackground)
+                            .border(1.dp, DangerRed.copy(alpha = 0.45f), SmallShape).padding(9.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        GameText("支出 · 进货成本", fontSize = 12, color = DangerRed)
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(Border.copy(alpha = 0.6f)))
+                        Column(
+                            Modifier.fillMaxWidth().heightIn(min = 72.dp, max = 160.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (invoice.expenseLines.isEmpty()) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    GameText("无进货支出", fontSize = 11, color = MutedText)
+                                    GameText("¥0", fontSize = 11, color = MutedText)
+                                }
+                            } else {
+                                for (exp in invoice.expenseLines) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        GameText(exp.label, fontSize = 11, color = TextColor, modifier = Modifier.weight(1f))
+                                        GameText(
+                                            if (exp.amount > 0) "-${yuan(exp.amount)}" else "¥0",
+                                            fontSize = 11,
+                                            color = if (exp.amount > 0) DangerRed else AccentCyan,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(Border.copy(alpha = 0.6f)))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            GameText("支出合计", fontSize = 12, color = MutedText)
+                            GameText(
+                                if (invoice.expenseTotal > 0) "-${yuan(invoice.expenseTotal)}" else "¥0",
+                                fontSize = 12,
+                                color = if (invoice.expenseTotal > 0) DangerRed else AccentCyan,
+                            )
+                        }
+                    }
+
+                    // Right column: Income
+                    Column(
+                        Modifier.weight(1f).clip(SmallShape).background(SlotBackground)
+                            .border(1.dp, AccentGreen.copy(alpha = 0.45f), SmallShape).padding(9.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        GameText("收入 · 客户结算", fontSize = 12, color = AccentGreen)
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(Border.copy(alpha = 0.6f)))
+                        Column(
+                            Modifier.fillMaxWidth().heightIn(min = 72.dp, max = 160.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            for (line in invoice.lines) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    GameText(line.label, fontSize = 11, color = TextColor, modifier = Modifier.weight(1f))
+                                    GameText("+${yuan(line.amount)}", fontSize = 11, color = AccentGreen)
+                                }
+                            }
+                            if (hasSelfSales) {
+                                Box(Modifier.fillMaxWidth().height(1.dp).background(Amber.copy(alpha = 0.45f)))
+                                GameText("自营整机成交", fontSize = 11, color = Amber)
+                                for (sale in invoice.selfSales) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        GameText(sale.name, fontSize = 10, color = TextColor, modifier = Modifier.weight(1f))
+                                        GameText("+${yuan(sale.price)}", fontSize = 11, color = Amber)
+                                    }
+                                }
+                            }
+                        }
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(Border.copy(alpha = 0.6f)))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            GameText("收入合计", fontSize = 12, color = MutedText)
+                            GameText("+${yuan(invoice.totalAmount)}", fontSize = 12, color = AccentGreen)
+                        }
+                    }
+                }
+                // Summary bar: Actual credit + Net Profit (收入 - 支出)
+                Column(
+                    Modifier.fillMaxWidth().clip(SmallShape).background(Panel)
+                        .border(1.dp, profitColor.copy(alpha = 0.65f), SmallShape)
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        GameText(if (hasSelfSales) "本次总入账" else "本次入账（应收）", fontSize = 12, color = MutedText)
+                        GameText("+${yuan(invoice.totalAmount)}", fontSize = 13, color = AccentCyan)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        GameText("合计盈利（收入 - 支出）", fontSize = 13, color = TextColor)
                         GameText(
-                            if (line.amount >= 0) "+${yuan(line.amount)}" else yuan(line.amount),
-                            fontSize = 12,
-                            color = if (line.amount >= 0) AccentGreen else DangerRed,
+                            if (invoice.netProfit >= 0) "+${yuan(invoice.netProfit)}" else yuan(invoice.netProfit),
+                            fontSize = 15,
+                            color = profitColor,
                         )
                     }
                 }
-                if (hasSelfSales) {
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(Border.copy(alpha = 0.7f)))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        GameText("订单小计", fontSize = 12, color = MutedText)
-                        GameText("+${yuan(invoice.orderTotalAmount)}", fontSize = 12, color = AccentCyan)
-                    }
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(Amber.copy(alpha = 0.45f)))
-                    GameText("自营整机成交汇总", fontSize = 12, color = Amber)
-                    for (sale in invoice.selfSales) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            GameText(sale.name, fontSize = 11, color = TextColor, modifier = Modifier.weight(1f))
-                            GameText("+${yuan(sale.price)}", fontSize = 12, color = AccentGreen)
-                        }
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        GameText("自营成交总计", fontSize = 12, color = Amber)
-                        GameText("+${yuan(invoice.selfSalesTotal)}", fontSize = 12, color = Amber)
-                    }
-                }
-            }
-            Row(
-                Modifier.fillMaxWidth().clip(SmallShape).background(Panel)
-                    .border(1.dp, accent.copy(alpha = 0.6f), SmallShape).padding(horizontal = 10.dp, vertical = 7.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                GameText(
-                    when {
-                        invoice.isAbandon -> "总计扣除"
-                        hasSelfSales -> "本次总入账"
-                        else -> "总计应收"
-                    },
-                    fontSize = 13,
-                    color = TextColor,
-                )
-                GameText(
-                    if (invoice.totalAmount >= 0) "+${yuan(invoice.totalAmount)}" else yuan(invoice.totalAmount),
-                    fontSize = 15,
-                    color = accent,
-                )
             }
             if (invoice.xpEarned > 0) {
                 GameText("获得声望经验 +${invoice.xpEarned}", fontSize = 12, color = Amber)
@@ -1076,6 +1166,7 @@ private fun ShopToolRow(
         shopTool.studioTier != null -> session.studioLevel >= shopTool.studioTier.level
         shopTool.reputationTier != null -> session.reputationStars >= shopTool.reputationTier.stars
         shopTool.workbenchTier != null -> session.workbenchLevel >= shopTool.workbenchTier.level
+        shopTool.supplyTier != null -> session.supplyChannelLevel >= shopTool.supplyTier.level
         shopTool.driverTier != null -> session.screwdriver.level >= shopTool.driverTier.level
         shopTool.powerMeterTier != null -> session.powerMeterLevel >= shopTool.powerMeterTier.level
         shopTool.thermalMeterTier != null -> session.thermalMeterLevel >= shopTool.thermalMeterTier.level
@@ -1124,6 +1215,7 @@ private fun ShopToolRow(
                 shopTool.studioTier != null -> StudioUpgradeThumbnail(Modifier.size(44.dp))
                 shopTool.reputationTier != null -> ReputationStarThumbnail(Modifier.size(44.dp))
                 shopTool.workbenchTier != null -> WorkbenchUpgradeThumbnail(Modifier.size(44.dp))
+                shopTool.supplyTier != null -> StudioUpgradeThumbnail(Modifier.size(44.dp))
                 shopTool.driverTier != null -> ScrewdriverTierThumbnail(shopTool.driverTier, artwork, Modifier.size(44.dp))
                 shopTool == ShopTool.ThermalPaste -> PasteThumbnail(Modifier.size(42.dp))
                 shopTool.unlocksSystemUsb -> SystemUsbThumbnail(Modifier.size(42.dp))

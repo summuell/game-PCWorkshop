@@ -45,7 +45,9 @@ internal fun RepairSession.mergeParts(primaryId: Int, donorId: Int): RepairSessi
     val donor = inventory.firstOrNull { it.id == donorId } ?: return this
     val durability = primary.mergedDurability(donor, mergeLevel) ?: return this
     return copy(inventory = inventory.filterNot { it.id == donorId }.map {
-        if (it.id == primaryId) it.withDurability(durability) else it
+        if (it.id == primaryId) {
+            it.copy(part = it.part.copy(durability = durability, costBasis = primary.part.costBasis + donor.part.costBasis))
+        } else it
     })
 }
 
