@@ -51,7 +51,10 @@ class WorkshopOrdersTest {
                 assertFalse(OrderRequirement.ReinstallSystem in order.requirements, "No ReinstallSystem without SystemUsb")
                 assertFalse(order.requirements.any { it is OrderRequirement.ReachBenchmark }, "No ReachBenchmark without SystemUsb")
                 val build = order.customerBuild ?: continue
-                val brokenSlots = order.requirements.filterIsInstance<OrderRequirement.FixLowDurability>().map { it.slot }.toSet()
+                val brokenSlots = (
+                    order.requirements.filterIsInstance<OrderRequirement.FixLowDurability>().map { it.slot } +
+                    order.requirements.filterIsInstance<OrderRequirement.FlexibleReplace>().map { it.slot }
+                ).toSet()
                 for ((slot, part) in build.parts) {
                     if (!slot.hasDurability) {
                         assertEquals(100, part.durability)
@@ -307,15 +310,13 @@ class WorkshopOrdersTest {
         assertNull(keptComputer.storedComputer?.ownerCustomerName)
         assertFalse("阿杰" in keptComputer.label)
 
-        // Debt zero-cost fallback without USB & without paste -> ONLY loose contact!
-        for (seed in 1..20) {
+        // Negative balance no longer locks Easy orders to zero-cost loose-contact (overdraft -¥10,000 is available)
+        val easyReqTypes = mutableSetOf<String>()
+        for (seed in 1..30) {
             val board = OrderGenerator.generateBoard(afterAbandon, seed)
-            val easyReqs = board.first().requirements
-            assertTrue(
-                easyReqs.all { it is OrderRequirement.FixLooseContact },
-                "When balance < 0, no USB, and paste == 0, Easy order must be loose-contact, got $easyReqs",
-            )
+            easyReqTypes += board.first().requirements.map { it::class.simpleName.orEmpty() }
         }
+        assertTrue(easyReqTypes.size >= 3, "Expected diverse Easy orders even when balance < 0, got $easyReqTypes")
     }
 
     @Test
@@ -551,5 +552,95 @@ class WorkshopOrdersTest {
         session = session.remove(ComputerPart.SidePanel).remove(ComputerPart.MemoryLeft)
         assertFalse(session.bootVerified)
         assertNull(session.benchmarkRecord)
+    }
+
+    @Test
+    fun flexibleReplaceAcceptsUsedLowerTierPartsAndCapsAtPlusThreeTiers() {
+        assertEquals(20, PasteChargePerUse)
+        // Customer has a broken RTX 4070 SUPER (tier 5). Player puts in a used 65-durability RTX 4060 (tier 3) -> ALLOWED!
+        val origParts = mapOf(
+            ComputerPart.Chassis to Product.Frame4000D.newPart().copy(instanceId = 2001L),
+            ComputerPart.SidePanel to Product.Frame4000D.newPart().copy(instanceId = 2002L),
+            ComputerPart.Motherboard to Product.RogZ790A.newPart().copy(durability = 90, instanceId = 2003L),
+            ComputerPart.Processor to Product.I5_13600KF.newPart().copy(durability = 85, hasPaste = true, instanceId = 2004L),
+            ComputerPart.Cooler to Product.CoolerAk620.newPart().copy(durability = 85, instanceId = 2005L),
+            ComputerPart.MemoryLeft to Product.HynixDdr5_16G_5600.newPart().copy(durability = 85, instanceId = 2006L),
+            ComputerPart.SolidStateDrive to Product.Samsung990Evo_1T.newPart().copy(durability = 85, system = DiskSystem.Original, instanceId = 2007L),
+            ComputerPart.PowerSupply to Product.Focus850White.newPart().copy(durability = 90, instanceId = 2008L),
+            ComputerPart.GraphicsCard to Product.Rtx4070Super.newPart().copy(durability = 18, instanceId = 2009L),
+            ComputerPart.MotherboardCable to Product.BoardLead.newPart().copy(instanceId = 2010L),
+            ComputerPart.GraphicsCable to Product.VideoLead.newPart().copy(instanceId = 2011L),
+        )
+        val origTier = productTierIndex(Product.Rtx4070Super) // 5
+        val flexOrder = WorkshopOrder(
+            id = 950,
+            difficulty = OrderDifficulty.Easy,
+            kind = OrderKind.RepairOrUpgrade,
+            customerName = "玩家小张",
+            title = "平价随心换件 · 显卡",
+            description = "随便换一个能用的二手也行，别太贵。",
+            requirements = listOf(OrderRequirement.FlexibleReplace(ComputerPart.GraphicsCard, origTier, 3)),
+            customerBuild = StoredComputer(ComputerAssembly(origParts.keys), origParts, ComputerPart.SolidStateDrive),
+            originalSnapshot = OriginalBuildSnapshot.fromParts(origParts),
+        )
+        val accepted = RepairSession(balance = 1_000, availableOrders = listOf(flexOrder)).acceptOrder(950, 0)
+
+        // 1. Installing a used 65-durability RTX 4060 (lower tier than 4070 SUPER) PASSES & bills 4060 * 1.1 + Easy labor 50
+        val withUsed4060 = accepted.updateBench(0) {
+            it.copy(parts = it.parts + (ComputerPart.GraphicsCard to Product.Rtx4060.newPart().copy(durability = 65)))
+        }.markBootVerified()
+        val (_, evalUsed) = withUsed4060.submitOrder(950)
+        assertTrue(evalUsed.passed, evalUsed.feedback)
+        val usedInvoice = assertNotNull(evalUsed.invoice)
+        assertEquals((Product.Rtx4060.price * 1.1).roundToInt() + 50, usedInvoice.totalAmount)
+
+        // 2. Installing RTX 5090 (tier 11 > 5 + 3 = 8) is REJECTED to prevent flagship billing exploit!
+        val with5090 = accepted.updateBench(0) {
+            it.copy(parts = it.parts + (ComputerPart.GraphicsCard to Product.Rtx5090.newPart().copy(durability = 100)))
+        }.markBootVerified()
+        assertFalse(with5090.evaluateOrder(950).passed)
+
+        // 3. Installing Rx9070Xt (tier 8 == 5 + 3) PASSES!
+        val with9070Xt = accepted.updateBench(0) {
+            it.copy(parts = it.parts + (ComputerPart.GraphicsCard to Product.Rx9070Xt.newPart().copy(durability = 100)))
+        }.markBootVerified()
+        assertTrue(with9070Xt.evaluateOrder(950).passed)
+
+        // 4. Encode/decode roundtrip preserves FlexibleReplace and ReplaceMissingPart
+        val req1 = OrderRequirement.FlexibleReplace(ComputerPart.GraphicsCard, 5, 3)
+        assertEquals(req1, OrderRequirement.decode(req1.encode()))
+        val req2 = OrderRequirement.ReplaceMissingPart(ComputerPart.MemoryLeft, 499)
+        assertEquals(req2, OrderRequirement.decode(req2.encode()))
+    }
+
+    @Test
+    fun missingPartOrderAndCatalogDiversityAcrossSeeds() {
+        val unlocked = RepairSession(balance = 10_000)
+            .buyTool(ShopTool.SystemUsb)
+            .buyTool(ShopTool.PowerMeter)
+            .buyTool(ShopTool.ThermalMeter)
+        val seenGpus = mutableSetOf<Product>()
+        val seenUpgradeGpus = mutableSetOf<String>()
+        var sawFlexible = false
+        var sawMissing = false
+        var sawBlindPersona = false
+        for (seed in 1..80) {
+            for (order in OrderGenerator.generateBoard(unlocked, seed)) {
+                order.customerBuild?.parts?.get(ComputerPart.GraphicsCard)?.product?.let { seenGpus += it }
+                for (req in order.requirements) {
+                    if (req is OrderRequirement.UpgradeGpu) seenUpgradeGpus += req.minLabel
+                    if (req is OrderRequirement.FlexibleReplace) sawFlexible = true
+                    if (req is OrderRequirement.ReplaceMissingPart) sawMissing = true
+                }
+                if (order.difficulty == OrderDifficulty.Hard && order.title.startsWith("盲检排障")) {
+                    sawBlindPersona = true
+                }
+            }
+        }
+        assertTrue(seenGpus.size >= 8, "Expected diverse GPUs across builds, saw $seenGpus")
+        assertTrue(seenUpgradeGpus.size >= 5, "Expected diverse GPU upgrade targets, saw $seenUpgradeGpus")
+        assertTrue(sawFlexible, "Expected FlexibleReplace orders to spawn")
+        assertTrue(sawMissing, "Expected ReplaceMissingPart orders to spawn")
+        assertTrue(sawBlindPersona, "Expected BlindPersona 3★ mystery orders to spawn")
     }
 }

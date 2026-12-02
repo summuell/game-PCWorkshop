@@ -187,10 +187,29 @@ internal enum class ShopTool(
 }
 
 internal const val PasteTubeUses = 10
-internal const val PasteChargePerUse = 6
+internal const val PasteChargePerUse = 20
 internal const val OsInstallBaseFee = 80
 internal const val StartingBalance = 2_000
 internal const val MaxDebtLimit = -10_000
+
+internal fun catalogTiersFor(category: ShopCategory): List<Product> =
+    Product.entries.filter { it.category == category }
+
+internal fun productTierIndex(product: Product): Int =
+    catalogTiersFor(product.category).indexOf(product).coerceAtLeast(0)
+
+internal fun shopCategoryForSlot(slot: ComputerPart): ShopCategory? = when (slot) {
+    ComputerPart.Chassis -> ShopCategory.Cases
+    ComputerPart.Motherboard -> ShopCategory.Board
+    ComputerPart.Processor -> ShopCategory.Cpu
+    ComputerPart.Cooler -> ShopCategory.Cooling
+    in ComputerPart.memorySlots -> ShopCategory.Ram
+    in ComputerPart.graphicsSlots -> ShopCategory.Graphics
+    ComputerPart.PowerSupply -> ShopCategory.Power
+    in ComputerPart.diskSlots, ComputerPart.HardDrive -> ShopCategory.Drives
+    ComputerPart.MotherboardCable, in ComputerPart.graphicsLeads, ComputerPart.DriveCable -> ShopCategory.Cables
+    else -> null
+}
 
 internal fun InventoryItem.recyclePrice(): Int? {
     if (storedComputer != null) return null
