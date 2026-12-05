@@ -55,12 +55,16 @@ class WorkshopOrdersTest {
                     order.requirements.filterIsInstance<OrderRequirement.FixLowDurability>().map { it.slot } +
                     order.requirements.filterIsInstance<OrderRequirement.FlexibleReplace>().map { it.slot }
                 ).toSet()
+                val maybeBrokenSlots = order.requirements.filterIsInstance<OrderRequirement.DowngradePart>().map { it.slot }.toSet()
+                val isJustBoot = OrderRequirement.JustBoot in order.requirements
                 for ((slot, part) in build.parts) {
                     if (!slot.hasDurability) {
                         assertEquals(100, part.durability)
                     } else if (slot in brokenSlots) {
                         assertTrue(part.durability in 0..49)
                         sawZeroTo49Broken = true
+                    } else if (slot in maybeBrokenSlots || isJustBoot) {
+                        assertTrue(part.durability in 0..100)
                     } else {
                         assertTrue(part.durability in 50..100)
                         if (part.durability in 50..79) saw50To79Healthy = true
@@ -734,5 +738,114 @@ class WorkshopOrdersTest {
         assertEquals(expectedRevenue, invoice.totalAmount)
         assertEquals(discounted4060, invoice.expenseTotal)
         assertEquals(expectedRevenue - discounted4060, invoice.netProfit)
+    }
+
+    @Test
+    fun downgradePartAndJustBootOrdersValidateBillAndDigestLowEndParts() {
+        // Verify no "二手" wording in downgrade phrasings
+        assertTrue(OrderGenerator.downgradeBoundedPhrasings("显卡").none { "二手" in it })
+        assertTrue(OrderGenerator.downgradeAnyPhrasings("显卡").none { "二手" in it })
+        assertTrue(OrderGenerator.downgradeSpecificPhrasings("显卡", "RTX 4060").none { "二手" in it })
+
+        // Verify encode/decode roundtrip
+        val dg = OrderRequirement.DowngradePart(ComputerPart.GraphicsCard, 7, 4, 6, "")
+        assertEquals(dg, OrderRequirement.decode(dg.encode()))
+        val dgSpec = OrderRequirement.DowngradePart(ComputerPart.GraphicsCard, 7, 3, 3, Product.Rtx4060.name)
+        assertEquals(dgSpec, OrderRequirement.decode(dgSpec.encode()))
+        assertEquals(OrderRequirement.JustBoot, OrderRequirement.decode(OrderRequirement.JustBoot.encode()))
+
+        // 1. Bounded downgrade (RogRtx4070TiWhite tier 7 -> tier 4..6): Rx6600 (tier 0) fails, Rtx4070Super (tier 5) passes
+        val origParts = mapOf(
+            ComputerPart.Chassis to Product.Frame4000D.newPart().copy(instanceId = 4001L),
+            ComputerPart.SidePanel to Product.Frame4000D.newPart().copy(instanceId = 4002L),
+            ComputerPart.Motherboard to Product.RogZ790A.newPart().copy(durability = 90, instanceId = 4003L),
+            ComputerPart.Processor to Product.I7_14700K.newPart().copy(durability = 90, hasPaste = true, instanceId = 4004L),
+            ComputerPart.Cooler to Product.CoolerLt720.newPart().copy(durability = 90, instanceId = 4005L),
+            ComputerPart.MemoryLeft to Product.HynixDdr5_16G_5600.newPart().copy(durability = 90, instanceId = 4006L),
+            ComputerPart.SolidStateDrive to Product.Samsung990Evo_1T.newPart().copy(durability = 90, system = DiskSystem.Original, instanceId = 4007L),
+            ComputerPart.PowerSupply to Product.Focus850White.newPart().copy(durability = 90, instanceId = 4008L),
+            ComputerPart.GraphicsCard to Product.RogRtx4070TiWhite.newPart().copy(durability = 85, instanceId = 4009L),
+            ComputerPart.MotherboardCable to Product.BoardLead.newPart().copy(instanceId = 4010L),
+            ComputerPart.GraphicsCable to Product.VideoLead.newPart().copy(instanceId = 4011L),
+        )
+        val dgOrder = WorkshopOrder(
+            id = 995,
+            difficulty = OrderDifficulty.Easy,
+            kind = OrderKind.RepairOrUpgrade,
+            customerName = "玩家阿K",
+            title = "降级回血 · 显卡",
+            description = "别降太低",
+            requirements = listOf(dg),
+            customerBuild = StoredComputer(ComputerAssembly(origParts.keys), origParts, ComputerPart.SolidStateDrive),
+            originalSnapshot = OriginalBuildSnapshot.fromParts(origParts),
+        )
+        val acceptedDg = RepairSession(balance = 5_000, availableOrders = listOf(dgOrder)).acceptOrder(995, 0)
+        // Too low (Rx6600 = tier 0 < minTier 4) -> rejected
+        val tooLow = acceptedDg.updateBench(0) {
+            it.copy(parts = it.parts + (ComputerPart.GraphicsCard to Product.Rx6600.newPart()))
+        }.markBootVerified()
+        assertFalse(tooLow.evaluateOrder(995).passed)
+        // Within tier 4..6 (Rtx4070Super = tier 5) -> passes & bills Rtx4070Super * 1.1 + 50
+        val okDg = acceptedDg.updateBench(0) {
+            it.copy(parts = it.parts + (ComputerPart.GraphicsCard to Product.Rtx4070Super.newPart()))
+        }.markBootVerified()
+        val (_, dgEval) = okDg.submitOrder(995)
+        assertTrue(dgEval.passed, dgEval.feedback)
+        assertEquals((Product.Rtx4070Super.price * 1.1).roundToInt() + 50, dgEval.invoice?.totalAmount)
+
+        // 2. JustBoot order with PowerMeter & ThermalMeter unlocked:
+        // Installing 500W Bronze PSU + 95W AXP90 Cooler on i7-14700K (230W) + RTX 4070 Ti (285W) STILL PASSES!
+        val justBootOrder = WorkshopOrder(
+            id = 996,
+            difficulty = OrderDifficulty.Easy,
+            kind = OrderKind.RepairOrUpgrade,
+            customerName = "大鹏",
+            title = "凑合开机 · 电源",
+            description = "能开机就行",
+            requirements = listOf(OrderRequirement.JustBoot),
+            customerBuild = StoredComputer(ComputerAssembly(origParts.keys), origParts, ComputerPart.SolidStateDrive),
+            originalSnapshot = OriginalBuildSnapshot.fromParts(origParts),
+            budgetCap = 1_000,
+        )
+        val jbSession = RepairSession(
+            balance = 5_000,
+            powerMeterLevel = 1,
+            thermalMeterLevel = 1,
+            availableOrders = listOf(justBootOrder),
+        ).acceptOrder(996, 0).updateBench(0) { slot ->
+            slot.copy(
+                parts = slot.parts +
+                    (ComputerPart.PowerSupply to Product.Psu500Bronze.newPart()) +
+                    (ComputerPart.Cooler to Product.CoolerAxp90.newPart()),
+            )
+        }.markBootVerified()
+        assertFalse(jbSession.hasEnoughPower)
+        assertFalse(jbSession.hasEnoughCooling)
+        val (_, jbEval) = jbSession.submitOrder(996)
+        assertTrue(jbEval.passed, jbEval.feedback)
+
+        // 3. Verify PSU & Cooler never appear in FlexibleReplace or DowngradePart across 80 seeds
+        val unlocked = RepairSession(balance = 10_000)
+            .buyTool(ShopTool.SystemUsb)
+            .buyTool(ShopTool.PowerMeter)
+            .buyTool(ShopTool.ThermalMeter)
+        var sawDowngrade = false
+        var sawJustBoot = false
+        for (seed in 1..80) {
+            for (order in OrderGenerator.generateBoard(unlocked, seed)) {
+                for (req in order.requirements) {
+                    if (req is OrderRequirement.FlexibleReplace) {
+                        assertFalse(req.slot == ComputerPart.PowerSupply || req.slot == ComputerPart.Cooler)
+                    }
+                    if (req is OrderRequirement.DowngradePart) {
+                        sawDowngrade = true
+                        assertFalse(req.slot == ComputerPart.PowerSupply || req.slot == ComputerPart.Cooler)
+                    }
+                    if (req == OrderRequirement.JustBoot) sawJustBoot = true
+                }
+            }
+        }
+        assertTrue(sawDowngrade, "Expected DowngradePart orders to spawn")
+        assertTrue(sawJustBoot, "Expected JustBoot orders to spawn")
     }
 }
