@@ -2,11 +2,13 @@ package com.gamedraft.preview
 
 import kotlin.random.Random
 
+internal const val MinRepairableDurability = 20
+
 internal val InventoryItem.repairChance: Double
     get() = repairChance(repairLevel = 1)
 
 internal fun InventoryItem.repairChance(repairLevel: Int): Double {
-    if (repairLevel <= 0 || storedComputer != null || part.durability !in 1..99) return 0.0
+    if (repairLevel <= 0 || storedComputer != null || part.durability !in MinRepairableDurability..99) return 0.0
     return (part.durability / 2.0 + RepairTier.forLevel(repairLevel).bonusChance).coerceAtMost(100.0)
 }
 

@@ -147,9 +147,9 @@ class WorkshopOrdersTest {
         val (paid, eval) = with5090.submitOrder(501)
         assertTrue(eval.passed, eval.feedback)
         val invoice = assertNotNull(eval.invoice)
-        // 1★ reputation: markup 1.15× on capped RTX 4070 SUPER target price (¥3899), NO trade-in deduction, NO OS install fee, Medium labor ¥120
-        val expectedParts = (Product.Rtx4070Super.price * 1.15).roundToInt()
-        val expectedLabor = 120
+        // 1★ reputation: markup 1.26× on capped RTX 4070 SUPER target price (¥3899), NO trade-in deduction, NO OS install fee, Medium labor ¥360
+        val expectedParts = (Product.Rtx4070Super.price * 1.26).roundToInt()
+        val expectedLabor = 360
         val expectedXp = 10 + (Product.Rtx4070Super.price / 1000) // base 10 + floor(3899 / 1000) = 13
         assertEquals(expectedParts + expectedLabor, invoice.totalAmount)
         assertTrue(invoice.lines.none { "系统安装费" in it.label })
@@ -187,11 +187,11 @@ class WorkshopOrdersTest {
         val (_, evalRepaired) = repairedSession.submitOrder(502)
         assertTrue(evalRepaired.passed, evalRepaired.feedback)
         val repInvoice = assertNotNull(evalRepaired.invoice)
-        // 1.0x Rx6600 (1399) + 5★ Easy labor (100) = 1499 (no trade-in, no paste!)
-        assertEquals(Product.Rx6600.price + 100, repInvoice.totalAmount)
+        // 1.0x Rx6600 (1399) + 5★ Easy labor (400) = 1799 (no trade-in, no paste!)
+        assertEquals(Product.Rx6600.price + 400, repInvoice.totalAmount)
         assertEquals(5 + (Product.Rx6600.price / 1000), repInvoice.xpEarned) // 5 + 1 = 6
 
-        // Verify 5★ new replacement GPU bills at 1.35x
+        // Verify 5★ new replacement GPU bills at 1.50x
         val replacedSession = RepairSession(balance = 2_000, reputationStars = 5, availableOrders = listOf(brokenOrder))
             .acceptOrder(502, 0)
             .updateBench(0) {
@@ -201,7 +201,21 @@ class WorkshopOrdersTest {
         val (_, evalReplaced) = replacedSession.submitOrder(502)
         assertTrue(evalReplaced.passed, evalReplaced.feedback)
         val repNewInvoice = assertNotNull(evalReplaced.invoice)
-        assertEquals((Product.Rx6600.price * 1.35).roundToInt() + 100, repNewInvoice.totalAmount)
+        assertEquals((Product.Rx6600.price * 1.50).roundToInt() + 400, repNewInvoice.totalAmount)
+
+        // Verify 3★ Blind Diagnosis order adds 专家诊断费 (BlindDiagnosisBaseFee * laborMultiplier)
+        val blindOrder = brokenOrder.copy(id = 503, difficulty = OrderDifficulty.Hard, title = "盲检排障 · 游戏卡顿")
+        val blindSession = RepairSession(balance = 2_000, reputationStars = 0, availableOrders = listOf(blindOrder))
+            .acceptOrder(503, 0)
+            .updateBench(0) {
+                it.copy(parts = it.parts + (ComputerPart.GraphicsCard to Product.Rx6600.newPart().copy(durability = 100, instanceId = 109L)))
+            }
+            .markBootVerified()
+        val (_, evalBlind) = blindSession.submitOrder(503)
+        assertTrue(evalBlind.passed, evalBlind.feedback)
+        val blindInvoice = assertNotNull(evalBlind.invoice)
+        assertTrue(blindInvoice.lines.any { "专家诊断费" in it.label && it.amount == BlindDiagnosisBaseFee })
+        assertEquals(Product.Rx6600.price + 400 + BlindDiagnosisBaseFee, blindInvoice.totalAmount)
     }
 
     @Test
@@ -279,12 +293,12 @@ class WorkshopOrdersTest {
             originalSnapshot = snap,
         )
 
-        // Untouched original parts on bench -> 0 compensation, 100% Easy 0★ labor forfeit = ¥50
+        // Untouched original parts on bench -> 0 compensation, 100% Easy 0★ labor forfeit = ¥200
         val untouched = RepairSession(balance = 100, availableOrders = listOf(order)).acceptOrder(700, 0)
         val penaltyA = untouched.calculateAbandonPenalty(700)
-        assertEquals(50, penaltyA.forfeitFee)
+        assertEquals(200, penaltyA.forfeitFee)
         assertEquals(0, penaltyA.compensationFee)
-        assertEquals(listOf("需要扣除违约金 50 元"), penaltyA.confirmationLines)
+        assertEquals(listOf("需要扣除违约金 200 元"), penaltyA.confirmationLines)
 
         // Tampered non-compliant GPU -> 1.2x Rtx3060 purchase price compensation
         val tampered = untouched.updateBench(0) { slot ->
@@ -292,18 +306,18 @@ class WorkshopOrdersTest {
         }.copy(inventory = listOf(InventoryItem(1, ComputerPart.GraphicsCard, origParts.getValue(ComputerPart.GraphicsCard))))
         val penaltyB = tampered.calculateAbandonPenalty(700)
         val expectedComp = (Product.Rtx3060.price * 1.2).roundToInt() // 2399
-        assertEquals(50, penaltyB.forfeitFee)
+        assertEquals(200, penaltyB.forfeitFee)
         assertEquals(expectedComp, penaltyB.compensationFee)
         assertEquals(
-            listOf("需要扣除违约金 50 元", "需要扣除赔偿金 $expectedComp 元"),
+            listOf("需要扣除违约金 200 元", "需要扣除赔偿金 $expectedComp 元"),
             penaltyB.confirmationLines,
         )
 
         val (afterAbandon, abandonInvoice) = tampered.abandonOrderWithInvoice(700)
         assertNotNull(abandonInvoice)
         assertTrue(abandonInvoice.isAbandon)
-        assertEquals(-(50 + expectedComp), abandonInvoice.totalAmount)
-        assertEquals(100 - 50 - expectedComp, afterAbandon.balance)
+        assertEquals(-(200 + expectedComp), abandonInvoice.totalAmount)
+        assertEquals(100 - 200 - expectedComp, afterAbandon.balance)
         assertTrue(afterAbandon.balance < 0)
         assertEquals("工作台1-空闲", afterAbandon.benchAt(0).displayName)
         assertEquals(1, afterAbandon.inventory.size)
@@ -400,9 +414,9 @@ class WorkshopOrdersTest {
         val (_, eval) = session.submitOrder(801)
         assertTrue(eval.passed, eval.feedback)
         val invoice = assertNotNull(eval.invoice)
-        val expectedPsuBill = (Product.Psu650Gold.price * 1.1).roundToInt()
-        val expectedCoolerBill = (Product.CoolerAk620.price * 1.1).roundToInt()
-        val expectedTotal = expectedPsuBill + expectedCoolerBill + PasteChargePerUse + 100
+        val expectedPsuBill = (Product.Psu650Gold.price * 1.2).roundToInt()
+        val expectedCoolerBill = (Product.CoolerAk620.price * 1.2).roundToInt()
+        val expectedTotal = expectedPsuBill + expectedCoolerBill + PasteChargePerUse + 300
         assertEquals(expectedTotal, invoice.totalAmount)
     }
 
@@ -450,8 +464,8 @@ class WorkshopOrdersTest {
         val (_, eval) = session.submitOrder(950)
         assertTrue(eval.passed, eval.feedback)
         val invoice = assertNotNull(eval.invoice)
-        val expectedDriveBill = (Product.Samsung990Evo_1T.price * 1.10).roundToInt()
-        assertEquals(expectedDriveBill + OsInstallBaseFee + 100, invoice.totalAmount)
+        val expectedDriveBill = (Product.Samsung990Evo_1T.price * 1.20).roundToInt()
+        assertEquals(expectedDriveBill + OsInstallBaseFee + 300, invoice.totalAmount)
         assertTrue(invoice.lines.any { "系统安装费" in it.label })
     }
 
@@ -595,14 +609,14 @@ class WorkshopOrdersTest {
         }.markBootVerified()
         assertFalse(withWorn4060.evaluateOrder(950).passed)
 
-        // 2. Installing a repaired/healthy 80-durability RTX 4060 (lower tier than 4070 SUPER) PASSES & bills new-part price 4060 * 1.1 + Easy labor 50
+        // 2. Installing a repaired/healthy 80-durability RTX 4060 (lower tier than 4070 SUPER) PASSES & bills new-part price 4060 * 1.2 + Easy labor 200
         val withHealthy4060 = accepted.updateBench(0) {
             it.copy(parts = it.parts + (ComputerPart.GraphicsCard to Product.Rtx4060.newPart().copy(durability = 80)))
         }.markBootVerified()
         val (_, evalHealthy) = withHealthy4060.submitOrder(950)
         assertTrue(evalHealthy.passed, evalHealthy.feedback)
         val usedInvoice = assertNotNull(evalHealthy.invoice)
-        assertEquals((Product.Rtx4060.price * 1.1).roundToInt() + 50, usedInvoice.totalAmount)
+        assertEquals((Product.Rtx4060.price * 1.2).roundToInt() + 200, usedInvoice.totalAmount)
         assertTrue(OrderGenerator.flexibleReplacePhrasings("显卡").none { "二手" in it })
 
         // 2. Installing RTX 5090 (tier 11 > 5 + 3 = 8) is REJECTED to prevent flagship billing exploit!
@@ -734,7 +748,7 @@ class WorkshopOrdersTest {
         val (_, eval) = accepted.submitOrder(990)
         assertTrue(eval.passed, eval.feedback)
         val invoice = assertNotNull(eval.invoice)
-        val expectedRevenue = (Product.Rtx4060.price * 1.10).roundToInt() + 50
+        val expectedRevenue = (Product.Rtx4060.price * 1.20).roundToInt() + 200
         assertEquals(expectedRevenue, invoice.totalAmount)
         assertEquals(discounted4060, invoice.expenseTotal)
         assertEquals(expectedRevenue - discounted4060, invoice.netProfit)
@@ -785,13 +799,13 @@ class WorkshopOrdersTest {
             it.copy(parts = it.parts + (ComputerPart.GraphicsCard to Product.Rx6600.newPart()))
         }.markBootVerified()
         assertFalse(tooLow.evaluateOrder(995).passed)
-        // Within tier 4..6 (Rtx4070Super = tier 5) -> passes & bills Rtx4070Super * 1.1 + 50
+        // Within tier 4..6 (Rtx4070Super = tier 5) -> passes & bills Rtx4070Super * 1.2 + 200
         val okDg = acceptedDg.updateBench(0) {
             it.copy(parts = it.parts + (ComputerPart.GraphicsCard to Product.Rtx4070Super.newPart()))
         }.markBootVerified()
         val (_, dgEval) = okDg.submitOrder(995)
         assertTrue(dgEval.passed, dgEval.feedback)
-        assertEquals((Product.Rtx4070Super.price * 1.1).roundToInt() + 50, dgEval.invoice?.totalAmount)
+        assertEquals((Product.Rtx4070Super.price * 1.2).roundToInt() + 200, dgEval.invoice?.totalAmount)
 
         // 2. JustBoot order with PowerMeter & ThermalMeter unlocked:
         // Installing 500W Bronze PSU + 95W AXP90 Cooler on i7-14700K (230W) + RTX 4070 Ti (285W) STILL PASSES!

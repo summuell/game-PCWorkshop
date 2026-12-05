@@ -42,11 +42,11 @@ internal enum class MeterTier(val level: Int, val durationMillis: Int) {
 }
 
 internal enum class RepairTier(val level: Int, val bonusChance: Double) {
-    Lv1(1, 0.0),
-    Lv2(2, 15.0),
-    Lv3(3, 30.0),
-    Lv4(4, 45.0),
-    Lv5(5, 60.0);
+    Lv1(1, 10.0),
+    Lv2(2, 30.0),
+    Lv3(3, 50.0),
+    Lv4(4, 70.0),
+    Lv5(5, 90.0);
 
     companion object {
         fun forLevel(level: Int): RepairTier = entries.firstOrNull { it.level == level } ?: Lv1
@@ -113,12 +113,12 @@ internal enum class ReputationTier(
     val selfSaleBudgetCap: Int,
     val selfSaleChanceMultiplier: Double,
 ) {
-    Star0(0, 1, 1.0, 1.10, 0, 0, 1.20, 8_000, 1.0),
-    Star1(1, 1, 1.2, 1.15, 35, 1_000, 1.25, 12_000, 1.2),
-    Star2(2, 2, 1.4, 1.20, 160, 3_500, 1.30, 18_000, 1.4),
-    Star3(3, 3, 1.6, 1.25, 420, 8_000, 1.35, 25_000, 1.6),
-    Star4(4, 4, 1.8, 1.30, 1_000, 18_000, 1.40, 34_000, 1.8),
-    Star5(5, 5, 2.0, 1.35, 1_900, 36_000, 1.45, 45_000, 2.0);
+    Star0(0, 1, 1.0, 1.20, 0, 0, 1.30, 8_000, 1.0),
+    Star1(1, 1, 1.2, 1.26, 35, 600, 1.36, 12_000, 1.2),
+    Star2(2, 2, 1.4, 1.32, 160, 2_500, 1.42, 18_000, 1.4),
+    Star3(3, 3, 1.6, 1.38, 420, 9_000, 1.48, 25_000, 1.6),
+    Star4(4, 4, 1.8, 1.44, 1_000, 24_000, 1.54, 34_000, 1.8),
+    Star5(5, 5, 2.0, 1.50, 1_900, 55_000, 1.60, 45_000, 2.0);
 
     companion object {
         fun forStars(stars: Int): ReputationTier = entries.firstOrNull { it.stars == stars } ?: Star0
@@ -146,25 +146,25 @@ internal enum class ShopTool(
     SystemUsb("工具-系统 U 盘", "解锁 U 盘启动、重装系统与硬件跑分", 99, unlocksSystemUsb = true),
     PowerMeter("工具-功率检测工具", "Lv.1 · 检测耗时 1700 ms · 开机检测整机功耗", 399, powerMeterTier = MeterTier.Lv1),
     ThermalMeter("工具-散热检测工具", "Lv.1 · 检测耗时 1700 ms · 开机检测散热效果", 399, thermalMeterTier = MeterTier.Lv1),
-    RepairBench("工具-修复台", "解锁维修台 · 获得 Lv.1 修复与 Lv.1 合并", 999, unlocksRepairBench = true),
-    StudioLv2("升级-工作室 Lv.2", "扩建工坊 · 货架 2 位 · 解锁 2★ 与全设备 Lv.2", 6_000, studioTier = StudioTier.Lv2, isUpgrade = true),
+    RepairBench("工具-修复台", "解锁维修台 · 耐久≥20可修 · Lv.1 修复(+10%)与合并", 499, unlocksRepairBench = true),
+    StudioLv2("升级-工作室 Lv.2", "扩建工坊 · 货架 2 位 · 解锁 2★ 与全设备 Lv.2", 3_500, studioTier = StudioTier.Lv2, isUpgrade = true),
     StudioLv3("升级-工作室 Lv.3", "专业工坊 · 货架 3 位 · 解锁 3★ 与全设备 Lv.3", 18_000, studioTier = StudioTier.Lv3, isUpgrade = true),
-    StudioLv4("升级-工作室 Lv.4", "旗舰工坊 · 货架 4 位 · 解锁 4★ 与全设备 Lv.4", 48_000, studioTier = StudioTier.Lv4, isUpgrade = true),
-    StudioLv5("升级-工作室 Lv.5", "大师工坊 · 货架 5 位 · 解锁 5★ 与全设备 Lv.5", 98_000, studioTier = StudioTier.Lv5, isUpgrade = true),
-    ReputationStar1("升级-店铺声望 1★", "配件 1.15× · 工时 1.2× · 自营 1.25×/1.2× · 需 35 经验", 1_000, reputationTier = ReputationTier.Star1, isUpgrade = true),
-    ReputationStar2("升级-店铺声望 2★", "配件 1.20× · 工时 1.4× · 自营 1.30×/1.4× · 需 160 经验", 3_500, reputationTier = ReputationTier.Star2, isUpgrade = true),
-    ReputationStar3("升级-店铺声望 3★", "配件 1.25× · 工时 1.6× · 自营 1.35×/1.6× · 需 420 经验", 8_000, reputationTier = ReputationTier.Star3, isUpgrade = true),
-    ReputationStar4("升级-店铺声望 4★", "配件 1.30× · 工时 1.8× · 自营 1.40×/1.8× · 需 1000 经验", 18_000, reputationTier = ReputationTier.Star4, isUpgrade = true),
-    ReputationStar5("升级-店铺声望 5★", "配件 1.35× · 工时 2.0× · 自营 1.45×/2.0× · 需 1900 经验", 36_000, reputationTier = ReputationTier.Star5, isUpgrade = true),
-    WorkbenchLv2("升级-工作台扩建 Lv.2", "工位扩充至 2 个 · 支持同时处理 2 台电脑", 2_000, workbenchTier = WorkbenchTier.Lv2, isUpgrade = true),
-    WorkbenchLv3("升级-工作台扩建 Lv.3", "工位扩充至 3 个 · 支持同时处理 3 台电脑", 6_000, workbenchTier = WorkbenchTier.Lv3, isUpgrade = true),
-    WorkbenchLv4("升级-工作台扩建 Lv.4", "工位扩充至 4 个 · 支持同时处理 4 台电脑", 14_000, workbenchTier = WorkbenchTier.Lv4, isUpgrade = true),
-    WorkbenchLv5("升级-工作台扩建 Lv.5", "工位扩充至 5 个 · 支持同时处理 5 台电脑", 26_000, workbenchTier = WorkbenchTier.Lv5, isUpgrade = true),
-    SupplyLv1("升级-进货渠道 Lv.1", "全部硬件配件进货优惠 4% · 对外售价仍按原价计算", 1_500, supplyTier = SupplyChannelTier.Lv1, isUpgrade = true),
-    SupplyLv2("升级-进货渠道 Lv.2", "全部硬件配件进货优惠 8% · 对外售价仍按原价计算", 4_500, supplyTier = SupplyChannelTier.Lv2, isUpgrade = true),
-    SupplyLv3("升级-进货渠道 Lv.3", "全部硬件配件进货优惠 12% · 对外售价仍按原价计算", 12_000, supplyTier = SupplyChannelTier.Lv3, isUpgrade = true),
-    SupplyLv4("升级-进货渠道 Lv.4", "全部硬件配件进货优惠 16% · 对外售价仍按原价计算", 28_000, supplyTier = SupplyChannelTier.Lv4, isUpgrade = true),
-    SupplyLv5("升级-进货渠道 Lv.5", "全部硬件配件进货优惠 20% · 对外售价仍按原价计算", 58_000, supplyTier = SupplyChannelTier.Lv5, isUpgrade = true),
+    StudioLv4("升级-工作室 Lv.4", "旗舰工坊 · 货架 4 位 · 解锁 4★ 与全设备 Lv.4", 60_000, studioTier = StudioTier.Lv4, isUpgrade = true),
+    StudioLv5("升级-工作室 Lv.5", "大师工坊 · 货架 5 位 · 解锁 5★ 与全设备 Lv.5", 140_000, studioTier = StudioTier.Lv5, isUpgrade = true),
+    ReputationStar1("升级-店铺声望 1★", "配件 1.26× · 工时 1.2× · 自营 1.36×/1.2× · 需 35 经验", 600, reputationTier = ReputationTier.Star1, isUpgrade = true),
+    ReputationStar2("升级-店铺声望 2★", "配件 1.32× · 工时 1.4× · 自营 1.42×/1.4× · 需 160 经验", 2_500, reputationTier = ReputationTier.Star2, isUpgrade = true),
+    ReputationStar3("升级-店铺声望 3★", "配件 1.38× · 工时 1.6× · 自营 1.48×/1.6× · 需 420 经验", 9_000, reputationTier = ReputationTier.Star3, isUpgrade = true),
+    ReputationStar4("升级-店铺声望 4★", "配件 1.44× · 工时 1.8× · 自营 1.54×/1.8× · 需 1000 经验", 24_000, reputationTier = ReputationTier.Star4, isUpgrade = true),
+    ReputationStar5("升级-店铺声望 5★", "配件 1.50× · 工时 2.0× · 自营 1.60×/2.0× · 需 1900 经验", 55_000, reputationTier = ReputationTier.Star5, isUpgrade = true),
+    WorkbenchLv2("升级-工作台扩建 Lv.2", "工位扩充至 2 个 · 支持同时处理 2 台电脑", 1_200, workbenchTier = WorkbenchTier.Lv2, isUpgrade = true),
+    WorkbenchLv3("升级-工作台扩建 Lv.3", "工位扩充至 3 个 · 支持同时处理 3 台电脑", 6_500, workbenchTier = WorkbenchTier.Lv3, isUpgrade = true),
+    WorkbenchLv4("升级-工作台扩建 Lv.4", "工位扩充至 4 个 · 支持同时处理 4 台电脑", 18_000, workbenchTier = WorkbenchTier.Lv4, isUpgrade = true),
+    WorkbenchLv5("升级-工作台扩建 Lv.5", "工位扩充至 5 个 · 支持同时处理 5 台电脑", 40_000, workbenchTier = WorkbenchTier.Lv5, isUpgrade = true),
+    SupplyLv1("升级-进货渠道 Lv.1", "全部硬件配件进货优惠 4% · 对外售价仍按原价计算", 1_000, supplyTier = SupplyChannelTier.Lv1, isUpgrade = true),
+    SupplyLv2("升级-进货渠道 Lv.2", "全部硬件配件进货优惠 8% · 对外售价仍按原价计算", 4_000, supplyTier = SupplyChannelTier.Lv2, isUpgrade = true),
+    SupplyLv3("升级-进货渠道 Lv.3", "全部硬件配件进货优惠 12% · 对外售价仍按原价计算", 15_000, supplyTier = SupplyChannelTier.Lv3, isUpgrade = true),
+    SupplyLv4("升级-进货渠道 Lv.4", "全部硬件配件进货优惠 16% · 对外售价仍按原价计算", 38_000, supplyTier = SupplyChannelTier.Lv4, isUpgrade = true),
+    SupplyLv5("升级-进货渠道 Lv.5", "全部硬件配件进货优惠 20% · 对外售价仍按原价计算", 85_000, supplyTier = SupplyChannelTier.Lv5, isUpgrade = true),
     AdvancedDriver("升级-高级螺丝刀 Lv.2", "拆装螺丝 650 ms", 399, driverTier = ScrewdriverTier.Advanced, isUpgrade = true),
     ElectricDriver("升级-电动螺丝刀 Lv.3", "拆装螺丝 400 ms", 1_099, driverTier = ScrewdriverTier.Electric, isUpgrade = true),
     ProElectricDriver("升级-精密电动螺丝刀 Lv.4", "300 ms · 单件全部螺丝一次完成", 2_999, driverTier = ScrewdriverTier.ProElectric, isUpgrade = true),
@@ -177,10 +177,10 @@ internal enum class ShopTool(
     ThermalMeterLv3("升级-散热检测工具 Lv.3", "检测耗时降至 900 ms", 899, thermalMeterTier = MeterTier.Lv3, isUpgrade = true),
     ThermalMeterLv4("升级-散热检测工具 Lv.4", "检测耗时降至 500 ms", 1_999, thermalMeterTier = MeterTier.Lv4, isUpgrade = true),
     ThermalMeterLv5("升级-散热检测工具 Lv.5", "检测耗时降至 150 ms", 3_999, thermalMeterTier = MeterTier.Lv5, isUpgrade = true),
-    RepairLv2("升级-修复 Lv.2", "修复成功率固定 +15%", 599, repairTier = RepairTier.Lv2, isUpgrade = true),
-    RepairLv3("升级-修复 Lv.3", "修复成功率固定 +30%", 1_499, repairTier = RepairTier.Lv3, isUpgrade = true),
-    RepairLv4("升级-修复 Lv.4", "修复成功率固定 +45%", 3_499, repairTier = RepairTier.Lv4, isUpgrade = true),
-    RepairLv5("升级-修复 Lv.5", "修复成功率固定 +60%", 6_999, repairTier = RepairTier.Lv5, isUpgrade = true),
+    RepairLv2("升级-修复 Lv.2", "修复成功率固定 +30%（耐久≥20可修）", 599, repairTier = RepairTier.Lv2, isUpgrade = true),
+    RepairLv3("升级-修复 Lv.3", "修复成功率固定 +50%（耐久≥20可修）", 1_499, repairTier = RepairTier.Lv3, isUpgrade = true),
+    RepairLv4("升级-修复 Lv.4", "修复成功率固定 +70%（耐久≥20可修）", 3_499, repairTier = RepairTier.Lv4, isUpgrade = true),
+    RepairLv5("升级-修复 Lv.5", "修复成功率固定 +90% · 耐久≥20必成功", 6_999, repairTier = RepairTier.Lv5, isUpgrade = true),
     MergeLv2("升级-合并 Lv.2", "合并耐久系数提升至 85%", 599, mergeTier = MergeTier.Lv2, isUpgrade = true),
     MergeLv3("升级-合并 Lv.3", "合并耐久系数提升至 90%", 1_499, mergeTier = MergeTier.Lv3, isUpgrade = true),
     MergeLv4("升级-合并 Lv.4", "合并耐久系数提升至 95%", 3_499, mergeTier = MergeTier.Lv4, isUpgrade = true),
@@ -209,7 +209,8 @@ internal enum class ShopTool(
 internal const val PasteTubeUses = 10
 internal const val PasteChargePerUse = 20
 internal const val PasteCostPerUse = 5
-internal const val OsInstallBaseFee = 80
+internal const val OsInstallBaseFee = 120
+internal const val BlindDiagnosisBaseFee = 200
 internal const val StartingBalance = 2_000
 internal const val MaxDebtLimit = -10_000
 

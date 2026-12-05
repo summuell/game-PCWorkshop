@@ -9,9 +9,9 @@ internal enum class OrderDifficulty(
     val baseLaborFee: Int,
     val xpReward: Int,
 ) {
-    Easy(1, "1★ 简单", 50, 5),
-    Medium(2, "2★ 进阶", 100, 10),
-    Hard(3, "3★ 困难", 200, 20),
+    Easy(1, "1★ 简单", 200, 5),
+    Medium(2, "2★ 进阶", 300, 10),
+    Hard(3, "3★ 困难", 400, 20),
 }
 
 internal enum class OrderKind(val label: String) {
@@ -1018,6 +1018,12 @@ private fun RepairSession.buildSubmissionInvoice(order: WorkshopOrder, target: R
     if (orderRequiresOsInstall(order, target)) {
         val osFee = osInstallFee()
         lines += InvoiceLine("系统安装费 (${reputationStars}★)", osFee)
+    }
+
+    // Expert diagnosis bonus for 3★ Blind Mystery Diagnosis orders
+    if (order.title.startsWith("盲检排障")) {
+        val diagFee = (BlindDiagnosisBaseFee * ReputationTier.forStars(reputationStars).laborMultiplier).roundToInt()
+        lines += InvoiceLine("专家诊断费 (${reputationStars}★)", diagFee)
     }
 
     // Labor fee scaled by current reputation star multiplier

@@ -53,15 +53,19 @@ class ShopCatalogTest {
         assertTrue(noOverdraftForUpgrades.canBuyTool(ShopTool.AdvancedDriver)) // 399 <= 500
         assertTrue(!noOverdraftForUpgrades.copy(balance = 398).canBuyTool(ShopTool.AdvancedDriver))
 
-        // Verify new 5-level economy prices & XP thresholds
-        assertEquals(listOf(6_000, 18_000, 48_000, 98_000),
+        // Verify new 5-level economy prices & XP thresholds (v0.5.8)
+        assertEquals(499, ShopTool.RepairBench.price)
+        assertEquals(listOf(3_500, 18_000, 60_000, 140_000),
             listOf(ShopTool.StudioLv2, ShopTool.StudioLv3, ShopTool.StudioLv4, ShopTool.StudioLv5).map { it.price })
-        assertEquals(listOf(1_000, 3_500, 8_000, 18_000, 36_000),
+        assertEquals(listOf(600, 2_500, 9_000, 24_000, 55_000),
             listOf(ShopTool.ReputationStar1, ShopTool.ReputationStar2, ShopTool.ReputationStar3, ShopTool.ReputationStar4, ShopTool.ReputationStar5).map { it.price })
         assertEquals(listOf(0, 35, 160, 420, 1_000, 1_900), ReputationTier.entries.map { it.requiredXp })
-        assertEquals(listOf(1.10, 1.15, 1.20, 1.25, 1.30, 1.35), ReputationTier.entries.map { it.partMarkupMultiplier })
-        assertEquals(listOf(2_000, 6_000, 14_000, 26_000),
+        assertEquals(listOf(1.20, 1.26, 1.32, 1.38, 1.44, 1.50), ReputationTier.entries.map { it.partMarkupMultiplier })
+        assertEquals(listOf(1.30, 1.36, 1.42, 1.48, 1.54, 1.60), ReputationTier.entries.map { it.selfSaleBaseMultiplier })
+        assertEquals(listOf(1_200, 6_500, 18_000, 40_000),
             listOf(ShopTool.WorkbenchLv2, ShopTool.WorkbenchLv3, ShopTool.WorkbenchLv4, ShopTool.WorkbenchLv5).map { it.price })
+        assertEquals(listOf(1_000, 4_000, 15_000, 38_000, 85_000),
+            listOf(ShopTool.SupplyLv1, ShopTool.SupplyLv2, ShopTool.SupplyLv3, ShopTool.SupplyLv4, ShopTool.SupplyLv5).map { it.price })
         assertEquals(listOf(399, 1_099, 2_999, 5_999),
             listOf(ShopTool.AdvancedDriver, ShopTool.ElectricDriver, ShopTool.ProElectricDriver, ShopTool.FlagshipDriver).map { it.price })
         assertEquals(listOf(399, 899, 1_999, 3_999),

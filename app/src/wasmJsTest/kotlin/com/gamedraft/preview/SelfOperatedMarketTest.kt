@@ -11,6 +11,7 @@ import kotlin.test.assertTrue
 
 class SelfOperatedMarketTest {
     private fun completeOwnerComputer(
+        board: Product = Product.RogZ790A,
         cpu: Product = Product.R5_5600,
         gpu: Product = Product.Rx6600,
         psu: Product = Product.Psu500Bronze,
@@ -23,7 +24,7 @@ class SelfOperatedMarketTest {
         val base = linkedMapOf(
             ComputerPart.Chassis to Product.Frame4000D.newPart(),
             ComputerPart.SidePanel to Product.Frame4000D.newPart(),
-            ComputerPart.Motherboard to Product.RogZ790A.newPart().copy(durability = durability),
+            ComputerPart.Motherboard to board.newPart().copy(durability = durability),
             ComputerPart.Processor to cpu.newPart().copy(durability = durability, hasPaste = true),
             ComputerPart.Cooler to cooler.newPart().copy(durability = durability),
             ComputerPart.MemoryLeft to Product.HynixDdr5_16G_5600.newPart().copy(durability = durability),
@@ -135,7 +136,7 @@ class SelfOperatedMarketTest {
 
     @Test
     fun saleProbabilityBoundariesLiveStarRefreshAndCombinedInvoiceSummary() {
-        val budgetPc = completeOwnerComputer() // ~¥6,700 -> within 0★ ¥8,000 cap
+        val budgetPc = completeOwnerComputer(board = Product.PrimeH610M) // ~¥6,500 -> within 0★ ¥8,000 cap
         val ultraPc = completeOwnerComputer(
             cpu = Product.I9_14900KS,
             gpu = Product.Rtx5090,

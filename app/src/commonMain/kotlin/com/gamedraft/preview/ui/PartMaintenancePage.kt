@@ -224,8 +224,10 @@ internal fun PartMaintenancePage(
                         GameText("选择一个部件。", fontSize = 13, color = MutedText)
                     repairMode && primary != null && primary.part.durability >= 100 ->
                         GameText("耐久 100，不用维修。", fontSize = 13, color = MaintenanceGreen)
+                    repairMode && primary != null && primary.part.durability < MinRepairableDurability ->
+                        GameText("耐久低于 $MinRepairableDurability，无法直接维修，请使用合并功能拯救。", fontSize = 13, color = DangerRed)
                     repairMode && chance == 0.0 ->
-                        GameText("耐久为 0，无法维修。", fontSize = 13, color = DangerRed)
+                        GameText("当前无法维修。", fontSize = 13, color = DangerRed)
                     repairMode -> {
                         val percent = if (chance % 1 == 0.0) chance.toInt().toString() else chance.toString()
                         GameText("成功率 $percent%", fontSize = 18, color = MaintenanceGreen)
