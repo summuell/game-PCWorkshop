@@ -60,8 +60,9 @@ internal fun WorkshopTablet(
     var activeGiveaway by remember { mutableStateOf<GiveawayResult?>(null) }
     var selectedTargetBench by remember { mutableStateOf<Int?>(null) }
     var pendingAbandonOrderId by remember { mutableStateOf<Int?>(null) }
+    var orderFilter by rememberSaveable { mutableStateOf<OrderDifficulty?>(null) }
     LaunchedEffect(page) {
-        if (page == TabletPage.Orders && session.availableOrders.size != 3) {
+        if (page == TabletPage.Orders) {
             session = session.ensureOrderBoard()
         }
     }
@@ -307,7 +308,19 @@ internal fun WorkshopTablet(
                                     }
                                 }
                             }
-                            for (order in orders) {
+                            val filteredOrders = if (orderFilter == null) orders else orders.filter { it.difficulty == orderFilter }
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TabletTabChip("全部 (${orders.size})", orderFilter == null, { orderFilter = null }, Modifier.weight(1f))
+                                for (diff in OrderDifficulty.entries) {
+                                    val count = orders.count { it.difficulty == diff }
+                                    TabletTabChip("${diff.stars}★ ($count)", orderFilter == diff, { orderFilter = diff }, Modifier.weight(1f))
+                                }
+                            }
+                            for (order in filteredOrders) {
                                 OrderBoardCard(
                                     order = order,
                                     canAccept = chosenBench != null,

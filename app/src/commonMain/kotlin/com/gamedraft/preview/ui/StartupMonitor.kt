@@ -67,12 +67,36 @@ internal class ComputerPower {
     var installer by mutableStateOf(false)
     var destination by mutableStateOf<ComputerPart?>(null)
     var percent by mutableStateOf(0)
+    var desktopPage by mutableStateOf(DesktopLocation.Desktop)
+    var startMenuOpen by mutableStateOf(false)
+    var benchmarkReport by mutableStateOf<BenchmarkReport?>(null)
+    var benchmarkSample by mutableStateOf(0)
+    var benchmarkCancelled by mutableStateOf(false)
+    val benchmarkRunning: Boolean
+        get() = powered && stage == StartupStage.Desktop && benchmarkReport != null && benchmarkSample < BenchmarkSamples
+
+    fun startBenchmark(report: BenchmarkReport) {
+        benchmarkSample = 0
+        benchmarkCancelled = false
+        benchmarkReport = report
+    }
+
+    fun cancelBenchmark() {
+        benchmarkReport = null
+        benchmarkSample = 0
+        benchmarkCancelled = true
+    }
 
     fun toggleUsb() {
         usb = !usb
         if (!usb) {
             if (requested && source == BootSource.Usb) stop()
             source = BootSource.Disk
+            if (desktopPage.requiresUsb) {
+                desktopPage = DesktopLocation.Computer
+                benchmarkReport = null
+                benchmarkSample = 0
+            }
         }
     }
 
@@ -96,6 +120,11 @@ internal class ComputerPower {
         installer = false
         destination = null
         percent = 0
+        desktopPage = DesktopLocation.Desktop
+        startMenuOpen = false
+        benchmarkReport = null
+        benchmarkSample = 0
+        benchmarkCancelled = false
     }
 }
 
@@ -120,10 +149,12 @@ internal fun RunComputer(
     paused: Boolean,
     onInstall: (ComputerPart) -> Unit,
     onBootVerified: () -> Unit = {},
+    onBenchmarkCompleted: (BenchmarkReport) -> Unit = {},
 ) {
     val menuPaused = rememberUpdatedState(paused)
     val finishInstallation by rememberUpdatedState(onInstall)
     val notifyBootVerified by rememberUpdatedState(onBootVerified)
+    val notifyBenchmarkCompleted by rememberUpdatedState(onBenchmarkCompleted)
     val cycle = power.cycle
     LaunchedEffect(power, cycle) {
         if (!power.requested) return@LaunchedEffect
@@ -169,6 +200,16 @@ internal fun RunComputer(
             power.percent = tick * 2
         }
     }
+    LaunchedEffect(power, cycle, power.benchmarkReport) {
+        val activeReport = power.benchmarkReport ?: return@LaunchedEffect
+        if (!power.powered || power.stage != StartupStage.Desktop) return@LaunchedEffect
+        while (power.benchmarkSample < BenchmarkSamples) {
+            gameDelay(BenchmarkSampleMillis, menuPaused)
+            if (cycle != power.cycle || !power.powered || power.benchmarkReport !== activeReport) return@LaunchedEffect
+            power.benchmarkSample++
+        }
+        notifyBenchmarkCompleted(activeReport)
+    }
 }
 
 private enum class MeterPopup { Power, Thermal }
@@ -181,15 +222,14 @@ internal fun StartupMonitor(
     activeStation: WorkshopStation,
     onSelectStation: (WorkshopStation) -> Unit,
     onOpenTablet: () -> Unit,
-    onBenchmarkCompleted: (BenchmarkReport) -> Unit = {},
 ) {
     val hasChassis = session.chassis != null
-    var activePopup by remember(power.powered, session.assembly, session.parts) {
+    var activePopup by remember(power, power.powered) {
         mutableStateOf<MeterPopup?>(null)
     }
     Box(Modifier.fillMaxSize().background(Background)) {
         Row(Modifier.fillMaxSize()) {
-            Monitor(power, session, paused, onBenchmarkCompleted, Modifier.weight(1f).fillMaxHeight().padding(10.dp))
+            Monitor(power, session, paused, Modifier.weight(1f).fillMaxHeight().padding(10.dp))
             WorkshopControlRail(activeStation, onSelectStation, onOpenTablet) {
                 Column(
                     Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -423,7 +463,6 @@ private fun Monitor(
     power: ComputerPower,
     session: RepairSession,
     paused: Boolean,
-    onBenchmarkCompleted: (BenchmarkReport) -> Unit,
     modifier: Modifier,
 ) {
     Column(
@@ -453,7 +492,7 @@ private fun Monitor(
                 )
                 power.stage == StartupStage.SystemLoading -> SystemLoading()
                 power.stage == StartupStage.Welcome -> WelcomeSplash()
-                power.stage == StartupStage.Desktop -> ComputerDesktop(session, power.usb, paused, onBenchmarkCompleted)
+                power.stage == StartupStage.Desktop -> ComputerDesktop(power, session, paused)
             }
         }
         Row(

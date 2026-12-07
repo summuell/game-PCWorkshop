@@ -73,8 +73,10 @@ internal enum class MenuPage { Main, Save, Load, Exit }
 internal fun GameMenu(
     storage: SaveStorage, session: RepairSession, onClose: () -> Unit, onHome: () -> Unit,
     onLoaded: (RepairSession) -> Unit, onExit: () -> Unit,
+    initialPage: MenuPage = MenuPage.Main,
+    standalone: Boolean = false,
 ) {
-    var page by remember { mutableStateOf(MenuPage.Main) }
+    var page by remember(initialPage) { mutableStateOf(initialPage) }
     var overwrite by remember { mutableStateOf<Int?>(null) }
     var feedback by remember { mutableStateOf("") }
     var revision by remember { mutableStateOf(0) }
@@ -128,7 +130,7 @@ internal fun GameMenu(
                     )
                     GameButton(
                         if (page == MenuPage.Main) "继续" else "返回",
-                        { if (page == MenuPage.Main) onClose() else go(MenuPage.Main) },
+                        { if (page == MenuPage.Main || standalone) onClose() else go(MenuPage.Main) },
                         primary = page == MenuPage.Main,
                     )
                 }

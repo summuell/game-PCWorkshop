@@ -28,6 +28,8 @@ class WorkbenchDragTest {
         setContent { WorkshopGame(storage, {}) }
         onNodeWithContentDescription("游戏菜单").assertDoesNotExist()
         onNodeWithContentDescription("平板电脑").assertDoesNotExist()
+        onNodeWithText("载入存档").assertExists()
+        onNodeWithText("退出游戏").assertExists()
         onNodeWithText("开始游戏").performClick()
 
         onNodeWithContentDescription("游戏菜单").assertExists()
@@ -69,7 +71,7 @@ class WorkbenchDragTest {
 
         val root = onRoot()
         val dropTarget = Offset(340f, 190f)
-        val caseOrigin = onNodeWithText("FRAME 4000D").fetchSemanticsNode().boundsInRoot.center
+        val caseOrigin = onNodeWithText(Product.Frame4000D.shopName).fetchSemanticsNode().boundsInRoot.center
         root.performTouchInput { swipe(caseOrigin, dropTarget, 100) }
         waitForIdle()
 
@@ -110,7 +112,7 @@ class WorkbenchDragTest {
         onNodeWithText("返回").performClick()
 
         val root = onRoot()
-        val origin = onNodeWithText("FRAME 4000D").fetchSemanticsNode().boundsInRoot.center
+        val origin = onNodeWithText(Product.Frame4000D.shopName).fetchSemanticsNode().boundsInRoot.center
         root.performTouchInput { down(origin) }
         for (step in 1..10) {
             root.performTouchInput { moveTo(origin + (target - origin) * (step / 10f)) }
@@ -119,7 +121,7 @@ class WorkbenchDragTest {
         root.performTouchInput { up() }
         onNodeWithText("收纳机箱").performClick()
 
-        val stored = onNodeWithText("FRAME 4000D").fetchSemanticsNode().boundsInRoot.center
+        val stored = onNodeWithText(Product.Frame4000D.shopName).fetchSemanticsNode().boundsInRoot.center
         root.performTouchInput { swipe(stored, target, 100) }
         onNodeWithText("收纳机箱").assertExists()
     }

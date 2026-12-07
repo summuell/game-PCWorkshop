@@ -83,7 +83,7 @@ class HardwareBenchmarkTest {
         assertEquals(listOf(8000, 10000, 12000, 14000, 17000, 20000, 23000, 26000, 29000, 34000, 40000, 48000), gpuScores)
         assertTrue(gpus.map { it.price }.zipWithNext().all { (a, b) -> a < b })
         gpus.forEachIndexed { idx, p ->
-            assertEquals(idx % 2 == 0, p.shopDescription.contains("AMD"), "GPU $idx must alternate AMD/NVIDIA")
+            assertEquals(idx % 2 == 0, p.shopDescription.contains("RX"), "GPU $idx must alternate RX/RTX")
         }
 
         val rams = Product.entries.filter { it.category == ShopCategory.Ram }
@@ -91,18 +91,23 @@ class HardwareBenchmarkTest {
         val ramScores = rams.map(::ramScore)
         assertTrue(ramScores.zipWithNext().all { (a, b) -> a < b })
         assertTrue(rams.map { it.price }.zipWithNext().all { (a, b) -> a < b })
-        rams.forEachIndexed { idx, p ->
-            assertEquals(idx % 2 == 0, p.model.startsWith("Samsung"), "RAM $idx must alternate Samsung/Hynix")
+        val ramBrandStdCap = rams.map { p ->
+            val segs = p.shopDescription.split('-')
+            Triple(segs[0], segs[1], p.spec.capacityGb)
         }
+        assertEquals(rams.size, ramBrandStdCap.distinct().size, "RAM must have unique (brand, standard, capacity)")
 
         val drives = Product.entries.filter { it.category == ShopCategory.Drives }
         assertEquals(12, drives.size)
         val driveScores = drives.map(::diskScore)
         assertEquals(listOf(610, 943, 1868, 2092, 4202, 4755, 5380, 5836, 6357, 6650, 7087, 7250), driveScores)
         assertTrue(drives.map { it.price }.zipWithNext().all { (a, b) -> a < b })
-        drives.forEachIndexed { idx, p ->
-            assertEquals(idx % 2 == 0, p.model.startsWith("WD"), "Storage $idx must alternate WD/Samsung")
+        val driveBrandStdCap = drives.map { p ->
+            val segs = p.shopDescription.split('-')
+            Triple(segs[0], segs[1], p.spec.capacityGb)
         }
+        assertEquals(drives.size, driveBrandStdCap.distinct().size, "Drives must have unique (brand, standard, capacity)")
+        assertEquals(Product.entries.size, Product.entries.map { it.shopName }.distinct().size, "All shopNames must be unique")
 
         val psus = Product.entries.filter { it.category == ShopCategory.Power }
         assertEquals(6, psus.size)

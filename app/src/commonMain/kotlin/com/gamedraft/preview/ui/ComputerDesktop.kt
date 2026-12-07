@@ -27,12 +27,12 @@ import com.gamedraft.preview.resources.Res
 import com.gamedraft.preview.resources.os_wallpaper
 import org.jetbrains.compose.resources.imageResource
 
-private enum class Location(val title: String) {
+internal enum class DesktopLocation(val title: String) {
     Desktop("桌面"), Computer("我的电脑"), Bin("回收站"), System("本地磁盘 (C:)"),
     Data("本地磁盘 (D:)"), Extra("本地磁盘 (E:)"), ExtraF("本地磁盘 (F:)"), ExtraG("本地磁盘 (G:)"),
     Usb("移动磁盘 (U:)"), Hardware("配置检测"), Benchmark("硬件跑分");
 
-    val parent: Location get() = when (this) {
+    val parent: DesktopLocation get() = when (this) {
         System, Data, Extra, ExtraF, ExtraG, Usb -> Computer
         Hardware, Benchmark -> Usb
         else -> Desktop
@@ -41,7 +41,7 @@ private enum class Location(val title: String) {
     val requiresUsb: Boolean get() = this == Usb || parent == Usb
 
     val breadcrumb: String get() = buildList {
-        var cur: Location? = this@Location
+        var cur: DesktopLocation? = this@DesktopLocation
         while (cur != null) {
             add(0, cur.title)
             cur = if (cur == Desktop) null else cur.parent
@@ -57,46 +57,43 @@ private val WindowShape = RoundedCornerShape(9.dp)
 
 @Composable
 internal fun ComputerDesktop(
+    power: ComputerPower,
     session: RepairSession,
-    usb: Boolean,
     paused: Boolean,
-    onBenchmarkCompleted: (BenchmarkReport) -> Unit = {},
 ) {
-    var page by remember { mutableStateOf(Location.Desktop) }
-    var startMenuOpen by remember { mutableStateOf(false) }
+    val usb = power.usb
+    val page = power.desktopPage
+    val startMenuOpen = power.startMenuOpen
     var denied by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(usb) {
-        if (!usb && page.requiresUsb) page = Location.Computer
-    }
 
-    fun navigate(target: Location) {
-        startMenuOpen = false
-        page = target
+    fun navigate(target: DesktopLocation) {
+        power.startMenuOpen = false
+        power.desktopPage = target
     }
 
     Box(Modifier.fillMaxSize()) {
         DesktopWallpaper()
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                if (page == Location.Desktop) {
+                if (page == DesktopLocation.Desktop) {
                     // Left-side desktop shortcuts
                     Column(
                         Modifier.align(Alignment.TopStart).padding(12.dp).verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        for (shortcut in listOf(Location.Computer, Location.Bin)) {
+                        for (shortcut in listOf(DesktopLocation.Computer, DesktopLocation.Bin)) {
                             DesktopShortcut(shortcut) { navigate(shortcut) }
                         }
                         if (usb) {
-                            DesktopShortcut(Location.Usb) { navigate(Location.Usb) }
+                            DesktopShortcut(DesktopLocation.Usb) { navigate(DesktopLocation.Usb) }
                         }
                     }
                     // Right-side translucent system telemetry widget
                     DesktopSystemWidget(
                         session = session,
                         usb = usb,
-                        onOpenHardware = { navigate(Location.Hardware) },
-                        onOpenBenchmark = { navigate(Location.Benchmark) },
+                        onOpenHardware = { navigate(DesktopLocation.Hardware) },
+                        onOpenBenchmark = { navigate(DesktopLocation.Benchmark) },
                         modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
                     )
                 } else {
@@ -125,7 +122,7 @@ internal fun ComputerDesktop(
                             WindowAction("返回", WindowAccent) { navigate(page.parent) }
                             FileIcon(page, Modifier.size(18.dp))
                             GameText(page.title, Modifier.weight(1f), fontSize = 14)
-                            WindowAction("关闭", DangerRed) { navigate(Location.Desktop) }
+                            WindowAction("关闭", DangerRed) { navigate(DesktopLocation.Desktop) }
                         }
                         // Breadcrumb path bar
                         Row(
@@ -146,31 +143,31 @@ internal fun ComputerDesktop(
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 when (page) {
-                                    Location.Computer -> {
+                                    DesktopLocation.Computer -> {
                                         val system = session.bootDisk
                                         if (system != null) {
                                             val total = session.parts.getValue(system).specification.capacityGb
                                             val systemGb = total / 2
-                                            DriveRow(Location.System, "$systemGb GB", 0.34f, AccentCyan) { navigate(Location.System) }
-                                            DriveRow(Location.Data, "${total - systemGb} GB", 0.08f, AccentGreen) { navigate(Location.Data) }
+                                            DriveRow(DesktopLocation.System, "$systemGb GB", 0.34f, AccentCyan) { navigate(DesktopLocation.System) }
+                                            DriveRow(DesktopLocation.Data, "${total - systemGb} GB", 0.08f, AccentGreen) { navigate(DesktopLocation.Data) }
                                         }
-                                        val volumes = listOf(Location.Extra, Location.ExtraF, Location.ExtraG)
+                                        val volumes = listOf(DesktopLocation.Extra, DesktopLocation.ExtraF, DesktopLocation.ExtraG)
                                         session.availableDisks.filter { it != system }.zip(volumes).forEach { (disk, volume) ->
                                             DriveRow(volume, capacity(session, disk), 0.05f, AccentGreen) { navigate(volume) }
                                         }
-                                        if (usb) DriveRow(Location.Usb, "USB", 0.22f, Amber) { navigate(Location.Usb) }
+                                        if (usb) DriveRow(DesktopLocation.Usb, "USB", 0.22f, Amber) { navigate(DesktopLocation.Usb) }
                                     }
-                                    Location.System -> listOf("Windows", "Program Files", "Users").forEach { folder ->
+                                    DesktopLocation.System -> listOf("Windows", "Program Files", "Users").forEach { folder ->
                                         FileRow(null, name = folder) { denied = folder }
                                     }
-                                    Location.Usb -> if (usb) {
-                                        FileRow(Location.Hardware, "SYS") { navigate(Location.Hardware) }
-                                        FileRow(Location.Benchmark, "3D") { navigate(Location.Benchmark) }
+                                    DesktopLocation.Usb -> if (usb) {
+                                        FileRow(DesktopLocation.Hardware, "SYS") { navigate(DesktopLocation.Hardware) }
+                                        FileRow(DesktopLocation.Benchmark, "3D") { navigate(DesktopLocation.Benchmark) }
                                     }
-                                    Location.Hardware -> HardwareReport(session)
-                                    Location.Benchmark -> if (usb) BenchmarkWindow(session, paused, onBenchmarkCompleted)
-                                    Location.Bin, Location.Data, Location.Extra, Location.ExtraF, Location.ExtraG -> Unit
-                                    Location.Desktop -> Unit
+                                    DesktopLocation.Hardware -> HardwareReport(session)
+                                    DesktopLocation.Benchmark -> if (usb) BenchmarkWindow(power, session, paused)
+                                    DesktopLocation.Bin, DesktopLocation.Data, DesktopLocation.Extra, DesktopLocation.ExtraF, DesktopLocation.ExtraG -> Unit
+                                    DesktopLocation.Desktop -> Unit
                                 }
                             }
                         }
@@ -183,7 +180,7 @@ internal fun ComputerDesktop(
                         Modifier.fillMaxSize().clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                        ) { startMenuOpen = false },
+                        ) { power.startMenuOpen = false },
                     )
                     Column(
                         Modifier
@@ -209,12 +206,12 @@ internal fun ComputerDesktop(
                         }
                         Box(Modifier.fillMaxWidth().height(1.dp).background(Border.copy(alpha = 0.6f)))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            StartMenuTile(Location.Computer, true, Modifier.weight(1f)) { navigate(Location.Computer) }
-                            StartMenuTile(Location.Bin, true, Modifier.weight(1f)) { navigate(Location.Bin) }
+                            StartMenuTile(DesktopLocation.Computer, true, Modifier.weight(1f)) { navigate(DesktopLocation.Computer) }
+                            StartMenuTile(DesktopLocation.Bin, true, Modifier.weight(1f)) { navigate(DesktopLocation.Bin) }
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            StartMenuTile(Location.Hardware, usb, Modifier.weight(1f)) { navigate(Location.Hardware) }
-                            StartMenuTile(Location.Benchmark, usb, Modifier.weight(1f)) { navigate(Location.Benchmark) }
+                            StartMenuTile(DesktopLocation.Hardware, usb, Modifier.weight(1f)) { navigate(DesktopLocation.Hardware) }
+                            StartMenuTile(DesktopLocation.Benchmark, usb, Modifier.weight(1f)) { navigate(DesktopLocation.Benchmark) }
                         }
                     }
                 }
@@ -239,7 +236,7 @@ internal fun ComputerDesktop(
                             .clip(SmallShape)
                             .background(if (startMenuOpen) AccentCyan.copy(alpha = 0.22f) else Color.Transparent)
                             .border(1.dp, if (startMenuOpen) AccentCyan.copy(alpha = 0.65f) else Color.Transparent, SmallShape)
-                            .clickable(role = Role.Button) { startMenuOpen = !startMenuOpen },
+                            .clickable(role = Role.Button) { power.startMenuOpen = !power.startMenuOpen },
                         contentAlignment = Alignment.Center,
                     ) {
                         Canvas(Modifier.size(13.dp)) {
@@ -254,15 +251,15 @@ internal fun ComputerDesktop(
                     Row(
                         Modifier
                             .clip(SmallShape)
-                            .background(if (page == Location.Desktop) Color.Transparent else WindowRow)
-                            .border(1.dp, if (page == Location.Desktop) Color.Transparent else Border.copy(alpha = 0.6f), SmallShape)
-                            .clickable(role = Role.Button) { navigate(Location.Desktop) }
+                            .background(if (page == DesktopLocation.Desktop) Color.Transparent else WindowRow)
+                            .border(1.dp, if (page == DesktopLocation.Desktop) Color.Transparent else Border.copy(alpha = 0.6f), SmallShape)
+                            .clickable(role = Role.Button) { navigate(DesktopLocation.Desktop) }
                             .padding(horizontal = 8.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        Box(Modifier.size(5.dp).clip(CircleShape).background(if (page == Location.Desktop) MutedText else AccentCyan))
-                        GameText(page.title, fontSize = 11, color = if (page == Location.Desktop) MutedText else TextColor)
+                        Box(Modifier.size(5.dp).clip(CircleShape).background(if (page == DesktopLocation.Desktop) MutedText else AccentCyan))
+                        GameText(page.title, fontSize = 11, color = if (page == DesktopLocation.Desktop) MutedText else TextColor)
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -270,7 +267,7 @@ internal fun ComputerDesktop(
                         Box(
                             Modifier.clip(SmallShape).background(AccentCyan.copy(alpha = 0.18f))
                                 .border(1.dp, AccentCyan.copy(alpha = 0.6f), SmallShape)
-                                .clickable(role = Role.Button) { navigate(Location.Usb) }
+                                .clickable(role = Role.Button) { navigate(DesktopLocation.Usb) }
                                 .padding(horizontal = 6.dp, vertical = 1.dp),
                         ) {
                             GameText("USB", fontSize = 9, color = AccentCyan)
@@ -307,7 +304,7 @@ internal fun ComputerDesktop(
 }
 
 @Composable
-private fun DesktopShortcut(location: Location, onClick: () -> Unit) {
+private fun DesktopShortcut(location: DesktopLocation, onClick: () -> Unit) {
     Column(
         Modifier
             .width(84.dp)
@@ -375,7 +372,7 @@ private fun DesktopSystemWidget(
 }
 
 @Composable
-private fun StartMenuTile(location: Location, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun StartMenuTile(location: DesktopLocation, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
     Row(
         modifier
             .clip(SmallShape)
@@ -411,7 +408,7 @@ private fun capacity(session: RepairSession, disk: ComputerPart) =
     "${session.parts.getValue(disk).specification.capacityGb} GB"
 
 @Composable
-private fun DriveRow(location: Location, detail: String, usedFraction: Float, barColor: Color, click: () -> Unit) {
+private fun DriveRow(location: DesktopLocation, detail: String, usedFraction: Float, barColor: Color, click: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -438,7 +435,7 @@ private fun DriveRow(location: Location, detail: String, usedFraction: Float, ba
 }
 
 @Composable
-private fun FileRow(location: Location?, detail: String = "", name: String = location?.title.orEmpty(), click: () -> Unit) {
+private fun FileRow(location: DesktopLocation?, detail: String = "", name: String = location?.title.orEmpty(), click: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -486,47 +483,47 @@ private fun HardwareReport(session: RepairSession) {
 }
 
 @Composable
-private fun FileIcon(location: Location?, modifier: Modifier) {
+private fun FileIcon(location: DesktopLocation?, modifier: Modifier) {
     Canvas(modifier) {
         val u = size.minDimension / 16
         fun tile(x: Int, y: Int, w: Int, h: Int, c: Color) =
             drawRect(c, Offset(x * u, y * u), Size(w * u, h * u))
         val dark = Color(0xFF101D28)
         when (location) {
-            Location.Computer -> {
+            DesktopLocation.Computer -> {
                 tile(1, 2, 14, 10, Color(0xFFD8E4EE))
                 tile(2, 3, 12, 8, Color(0xFF1F6C99))
                 tile(3, 4, 6, 3, Color(0xFF7ADCF7))
                 tile(7, 12, 2, 2, MutedText)
                 tile(4, 14, 8, 1, Color(0xFFD8E4EE))
             }
-            Location.Bin -> {
+            DesktopLocation.Bin -> {
                 tile(4, 4, 8, 10, Color(0xFFC3D1DD))
                 tile(3, 3, 10, 2, Color.White)
                 tile(6, 2, 4, 1, MutedText)
                 tile(6, 7, 1, 5, dark)
                 tile(9, 7, 1, 5, dark)
             }
-            Location.Usb -> {
+            DesktopLocation.Usb -> {
                 tile(3, 5, 10, 7, Color(0xFF28485E))
                 tile(4, 6, 8, 5, AccentCyan)
                 tile(12, 6, 3, 5, Color(0xFFE0E8F0))
                 tile(13, 7, 1, 1, dark)
                 tile(13, 9, 1, 1, dark)
             }
-            Location.System, Location.Data, Location.Extra, Location.ExtraF, Location.ExtraG -> {
+            DesktopLocation.System, DesktopLocation.Data, DesktopLocation.Extra, DesktopLocation.ExtraF, DesktopLocation.ExtraG -> {
                 tile(2, 5, 12, 7, Color(0xFFC8D6E2))
                 tile(3, 6, 10, 2, Color.White)
                 tile(3, 10, 6, 1, dark)
                 tile(11, 10, 2, 1, AccentGreen)
             }
-            Location.Hardware -> {
+            DesktopLocation.Hardware -> {
                 tile(2, 3, 12, 10, AccentCyan)
                 tile(4, 5, 8, 6, dark)
                 tile(5, 7, 2, 3, AccentGreen)
                 tile(9, 6, 2, 4, Amber)
             }
-            Location.Benchmark -> {
+            DesktopLocation.Benchmark -> {
                 tile(1, 2, 14, 12, AccentCyan)
                 tile(2, 3, 12, 10, dark)
                 tile(4, 8, 2, 4, AccentCyan)

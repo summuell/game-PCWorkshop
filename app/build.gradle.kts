@@ -55,8 +55,8 @@ android {
         applicationId = "com.gamedraft.preview"
         minSdk = 24
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.5.8"
+        versionCode = 12
+        versionName = "0.5.9"
     }
 
     compileOptions {

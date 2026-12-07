@@ -40,41 +40,24 @@ import kotlin.math.sin
 private val BenchmarkFace = Color(0xFF0E1B28)
 private val BenchmarkPanel = Color(0xFF17283A)
 private val BenchmarkAccent = AccentCyan
-private const val BenchmarkSampleMillis = 120L
-private val BenchmarkSamples = BenchmarkTest.entries.sumOf { it.samples }
+internal const val BenchmarkSampleMillis = 120L
+internal val BenchmarkSamples = BenchmarkTest.entries.sumOf { it.samples }
 
 @Composable
 internal fun BenchmarkWindow(
+    power: ComputerPower,
     session: RepairSession,
     paused: Boolean,
-    onBenchmarkCompleted: (BenchmarkReport) -> Unit = {},
 ) {
-    var report by remember(session.assembly, session.parts) { mutableStateOf<BenchmarkReport?>(null) }
-    var sample by remember { mutableIntStateOf(0) }
-    var cancelled by remember { mutableStateOf(false) }
-    val running = report != null && sample < BenchmarkSamples
-    val isPaused = rememberUpdatedState(paused)
-    val onDone by rememberUpdatedState(onBenchmarkCompleted)
-    LaunchedEffect(running, report) {
-        val activeReport = report ?: return@LaunchedEffect
-        if (!running) return@LaunchedEffect
-        while (sample < BenchmarkSamples) {
-            gameDelay(BenchmarkSampleMillis, isPaused)
-            sample++
-        }
-        onDone(activeReport)
-    }
-
-    val current = report
+    val report = power.benchmarkReport
+    val sample = power.benchmarkSample
+    val cancelled = power.benchmarkCancelled
+    val running = power.benchmarkRunning
     val bestRecord = session.benchmarkRecord?.takeIf { it.hasRun }
     when {
-        running -> BenchmarkProgress(sample, paused, cancel = {
-            report = null
-            cancelled = true
-        })
-        current != null -> BenchmarkResults(current, bestRecord, runAgain = {
-            sample = 0
-            report = session.runHardwareBenchmark()
+        running -> BenchmarkProgress(sample, paused, cancel = power::cancelBenchmark)
+        report != null -> BenchmarkResults(report, bestRecord, runAgain = {
+            power.startBenchmark(session.runHardwareBenchmark())
         })
         else -> Column(
             Modifier.fillMaxWidth().clip(CardShape)
@@ -99,11 +82,7 @@ internal fun BenchmarkWindow(
             WorkloadPreview(BenchmarkTest.Graphics, .22f)
             GameButton(
                 "开始跑分",
-                {
-                    sample = 0
-                    cancelled = false
-                    report = session.runHardwareBenchmark()
-                },
+                { power.startBenchmark(session.runHardwareBenchmark()) },
                 Modifier.fillMaxWidth(),
                 primary = true,
             )

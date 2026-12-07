@@ -148,10 +148,13 @@ internal fun WorkshopGame(
 ) {
     var started by rememberSaveable { mutableStateOf(false) }
     var menuOpen by rememberSaveable { mutableStateOf(false) }
+    var startMenuModal by rememberSaveable { mutableStateOf<MenuPage?>(null) }
     var exited by rememberSaveable { mutableStateOf(false) }
     var loadGeneration by remember { mutableStateOf(0) }
     val focus = remember { FocusRequester() }
-    registerBackHandler(started && !exited) { menuOpen = !menuOpen }
+    registerBackHandler((started || startMenuModal != null) && !exited) {
+        if (started) menuOpen = !menuOpen else startMenuModal = null
+    }
     var tabletOpen by rememberSaveable { mutableStateOf(false) }
     var tabletPage by rememberSaveable { mutableStateOf(TabletPage.Shop) }
     val sessionState = rememberSaveable(stateSaver = SessionSaver) { mutableStateOf(RepairSession()) }
@@ -163,9 +166,14 @@ internal fun WorkshopGame(
             contentAlignment = Alignment.Center,
         ) {
             LandscapeSurface {
-                LaunchedEffect(exited, menuOpen) { focus.requestFocus() }
+                LaunchedEffect(exited, menuOpen, startMenuModal) { focus.requestFocus() }
                 Box(Modifier.fillMaxSize().onPreviewKeyEvent { event ->
-                    if (event.key != Key.Escape || exited || !started) return@onPreviewKeyEvent false
+                    if (event.key != Key.Escape || exited) return@onPreviewKeyEvent false
+                    if (!started) {
+                        if (startMenuModal == null) return@onPreviewKeyEvent false
+                        if (event.type == KeyEventType.KeyUp) startMenuModal = null
+                        return@onPreviewKeyEvent true
+                    }
                     if (event.type == KeyEventType.KeyUp) menuOpen = !menuOpen
                     true
                 }.focusRequester(focus).focusable()) {
@@ -186,10 +194,15 @@ internal fun WorkshopGame(
                                     tabletOpen = true
                                 },
                             )
-                        } else StartScreen(onStart = {
-                            onStartGame()
-                            started = true
-                        })
+                        } else StartScreen(
+                            onStart = {
+                                startMenuModal = null
+                                onStartGame()
+                                started = true
+                            },
+                            onLoad = { startMenuModal = MenuPage.Load },
+                            onExit = { startMenuModal = MenuPage.Exit },
+                        )
                         if (tabletOpen) {
                             Box(Modifier.fillMaxSize().background(Background)) {
                                 Box(Modifier.matchParentSize().clickable(
@@ -204,20 +217,51 @@ internal fun WorkshopGame(
                             tabletOpen = false
                             started = false
                             menuOpen = false
+                            startMenuModal = null
                         }, onLoaded = {
                             tabletOpen = false
                             sessionState.value = it
                             loadGeneration++
                             started = true
                             menuOpen = false
+                            startMenuModal = null
                         }, onExit = {
                             started = false
                             menuOpen = false
+                            startMenuModal = null
                             sessionState.value = RepairSession()
                             tabletOpen = false
                             exited = true
                             onExitGame()
                         })
+                        val modal = startMenuModal
+                        if (!started && modal != null) {
+                            GameMenu(
+                                storage = storage,
+                                session = sessionState.value,
+                                onClose = { startMenuModal = null },
+                                onHome = { startMenuModal = null },
+                                onLoaded = {
+                                    tabletOpen = false
+                                    sessionState.value = it
+                                    loadGeneration++
+                                    onStartGame()
+                                    started = true
+                                    startMenuModal = null
+                                },
+                                onExit = {
+                                    started = false
+                                    menuOpen = false
+                                    startMenuModal = null
+                                    sessionState.value = RepairSession()
+                                    tabletOpen = false
+                                    exited = true
+                                    onExitGame()
+                                },
+                                initialPage = modal,
+                                standalone = true,
+                            )
+                        }
                     }
                 }
             }
@@ -242,7 +286,7 @@ private fun LandscapeSurface(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun StartScreen(onStart: () -> Unit) {
+private fun StartScreen(onStart: () -> Unit, onLoad: () -> Unit, onExit: () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         Image(
             imageResource(Res.drawable.start_bg),
@@ -264,14 +308,14 @@ private fun StartScreen(onStart: () -> Unit) {
         Row(
             Modifier
                 .align(Alignment.BottomCenter)
-                .widthIn(max = 500.dp)
+                .widthIn(max = 680.dp)
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp, vertical = 16.dp)
                 .clip(PillShape)
                 .background(Panel.copy(alpha = 0.86f))
                 .border(1.dp, AccentCyan.copy(alpha = 0.45f), PillShape)
                 .padding(horizontal = 18.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
@@ -283,14 +327,29 @@ private fun StartScreen(onStart: () -> Unit) {
                     Brush.verticalGradient(listOf(AccentCyan, Amber)),
                 ))
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    GameText("电脑维修", fontSize = 28, modifier = Modifier.semantics { heading() })
-                    GameText("PC WORKSHOP · v0.5.8", fontSize = 11, color = AccentCyan)
+                    GameText("电脑维修", fontSize = 26, modifier = Modifier.semantics { heading() })
+                    GameText("PC WORKSHOP · v0.5.9", fontSize = 11, color = AccentCyan)
                 }
             }
-            GameButton("开始游戏", onStart, Modifier.widthIn(min = 144.dp), primary = true)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                GameButton("开始游戏", onStart, primary = true)
+                GameButton("载入存档", onLoad)
+                GameButton("退出游戏", onExit)
+            }
         }
     }
 }
+
+private data class HardwarePowerKey(
+    val installed: Set<ComputerPart>,
+    val parts: Map<ComputerPart, Triple<Product?, Long, Boolean>>,
+)
+
+private fun WorkbenchSlot.effectiveHardwareKey(): HardwarePowerKey = HardwarePowerKey(
+    installed = assembly.installed - ComputerPart.SidePanel,
+    parts = parts.filterKeys { it != ComputerPart.SidePanel }
+        .mapValues { (_, p) -> Triple(p.product, p.instanceId, p.hasPaste) },
+)
 
 @Composable
 private fun WorkbenchScreen(
@@ -304,14 +363,29 @@ private fun WorkbenchScreen(
     var station by remember { mutableStateOf(WorkshopStation.Workbench) }
     // Inventory cells survive tablet/menu transitions and can retain their press callback.
     val acceptsWorkbenchInput by rememberUpdatedState(!paused && !tabletOpen && station == WorkshopStation.Workbench)
-    val power = remember(session.activeBenchIndex, session.assembly, session.parts[ComputerPart.Processor]?.hasPaste) { ComputerPower() }
-    RunComputer(
-        power = power,
-        session = session,
-        paused = paused,
-        onInstall = { disk -> session = session.finishInstallation(disk) },
-        onBootVerified = { session = session.markBootVerified() },
-    )
+    val benchPowers = remember { mutableMapOf<Int, ComputerPower>() }
+    val benchHardwareKeys = remember { mutableMapOf<Int, HardwarePowerKey>() }
+    for (idx in 0 until session.workbenchLevel) {
+        val bench = session.benchAt(idx)
+        val benchPower = benchPowers.getOrPut(idx) { ComputerPower() }
+        val hwKey = bench.effectiveHardwareKey()
+        val prevKey = benchHardwareKeys[idx]
+        if (prevKey != null && prevKey != hwKey) {
+            benchPower.stop()
+        }
+        benchHardwareKeys[idx] = hwKey
+        key(idx) {
+            RunComputer(
+                power = benchPower,
+                session = session.forBench(idx),
+                paused = paused,
+                onInstall = { disk -> session = session.finishInstallation(disk, idx) },
+                onBootVerified = { session = session.markBootVerified(idx) },
+                onBenchmarkCompleted = { report -> session = session.recordBenchmark(report, idx) },
+            )
+        }
+    }
+    val power = benchPowers.getOrPut(session.activeBenchIndex) { ComputerPower() }
     var benchNotice by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(benchNotice) {
         if (benchNotice != null) {
@@ -429,11 +503,10 @@ private fun WorkbenchScreen(
             StartupMonitor(
                 power = power,
                 session = session,
-                paused = paused || tabletOpen,
+                paused = paused,
                 activeStation = station,
                 onSelectStation = { station = it },
                 onOpenTablet = onOpenTablet,
-                onBenchmarkCompleted = { report -> session = session.recordBenchmark(report) },
             )
             return
         }
@@ -958,7 +1031,7 @@ private fun InventorySlot(
         ) {
             PartThumbnail(artwork, item.type, item.part.product, Modifier.size(width = 44.dp, height = 28.dp))
         }
-        GameText(item.label, fontSize = 11)
+        GameText(item.label, fontSize = 10)
         item.storedComputer?.let { computer ->
             GameText("已收纳 · ${computer.parts.size - 1} 件", fontSize = 10, color = Amber)
         }

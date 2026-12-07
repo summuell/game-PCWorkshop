@@ -139,15 +139,17 @@ internal data class RepairSession(
     val bootVerified: Boolean get() = currentBench.bootVerified
     val benchmarkRecord: BenchmarkRecord? get() = currentBench.benchmarkRecord
 
-    fun markBootVerified(): RepairSession {
-        if (firstStartupFailure() != null || !coolingAvailable) return this
-        if (currentBench.bootVerified) return this
-        return updateBench(activeBenchIndex) { it.copy(bootVerified = true) }
+    fun markBootVerified(benchIndex: Int = activeBenchIndex): RepairSession {
+        val target = forBench(benchIndex)
+        if (target.firstStartupFailure() != null || !target.coolingAvailable) return this
+        if (target.currentBench.bootVerified) return this
+        return updateBench(benchIndex) { it.copy(bootVerified = true) }
     }
 
-    fun recordBenchmark(report: BenchmarkReport): RepairSession {
-        val merged = (currentBench.benchmarkRecord ?: BenchmarkRecord()).mergeWith(report)
-        return updateBench(activeBenchIndex) { it.copy(benchmarkRecord = merged) }
+    fun recordBenchmark(report: BenchmarkReport, benchIndex: Int = activeBenchIndex): RepairSession {
+        val targetBench = benchAt(benchIndex)
+        val merged = (targetBench.benchmarkRecord ?: BenchmarkRecord()).mergeWith(report)
+        return updateBench(benchIndex) { it.copy(benchmarkRecord = merged) }
     }
 
     fun benchAt(index: Int): WorkbenchSlot {
@@ -619,11 +621,12 @@ internal data class RepairSession(
             it in availableDisks && parts.getValue(it).system != DiskSystem.Blank
         }
 
-    fun finishInstallation(disk: ComputerPart): RepairSession {
-        if (disk !in availableDisks || !coolingAvailable ||
-            firstStartupFailure()?.let { it != StartupStage.BootDrive } == true) return this
-        val nextParts = parts + (disk to parts.getValue(disk).copy(system = DiskSystem.Reinstalled))
-        return updateBench(activeBenchIndex) {
+    fun finishInstallation(disk: ComputerPart, benchIndex: Int = activeBenchIndex): RepairSession {
+        val target = forBench(benchIndex)
+        if (disk !in target.availableDisks || !target.coolingAvailable ||
+            target.firstStartupFailure()?.let { it != StartupStage.BootDrive } == true) return this
+        val nextParts = target.parts + (disk to target.parts.getValue(disk).copy(system = DiskSystem.Reinstalled))
+        return updateBench(benchIndex) {
             it.copy(parts = nextParts, preferredDisk = disk, bootVerified = false, benchmarkRecord = null)
         }
     }
