@@ -328,7 +328,7 @@ private fun StartScreen(onStart: () -> Unit, onLoad: () -> Unit, onExit: () -> U
                 ))
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     GameText("电脑维修", fontSize = 26, modifier = Modifier.semantics { heading() })
-                    GameText("PC WORKSHOP · v0.5.9", fontSize = 11, color = AccentCyan)
+                    GameText("PC WORKSHOP · v0.5.10", fontSize = 11, color = AccentCyan)
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

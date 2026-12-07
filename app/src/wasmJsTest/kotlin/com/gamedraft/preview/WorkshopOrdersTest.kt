@@ -26,12 +26,24 @@ class WorkshopOrdersTest {
             OrderGenerator.upgradeCpuPhrasings("i7-13700K"),
             OrderGenerator.changeCasePhrasings(CaseStyle.White),
             OrderGenerator.hardVagueDiagnosisPhrasings,
-            OrderGenerator.customBuildBenchmarkPhrasings("整机综合跑分 ≥ 14500"),
-            OrderGenerator.upgradeBenchmarkPhrasings("显卡跑分 ≥ 22000"),
+            OrderGenerator.customBuildBenchmarkPhrasings("整机综合跑分 ≥ 14500", 11400),
+            OrderGenerator.upgradeBenchmarkPhrasings("显卡跑分 ≥ 22000", 6479),
             OrderGenerator.unlimitedUpgradePhrasings("显卡"),
+            OrderGenerator.flexibleReplacePhrasings("显卡"),
+            OrderGenerator.downgradeBoundedPhrasings("显卡", false),
+            OrderGenerator.downgradeBoundedPhrasings("显卡", true),
+            OrderGenerator.downgradeAnyPhrasings("显卡", false),
+            OrderGenerator.downgradeAnyPhrasings("显卡", true),
         )
         for (bank in banks) {
             assertTrue(bank.distinct().size >= 10, "Expected >= 10 distinct phrasings, got ${bank.distinct().size}")
+            for (line in bank) {
+                assertFalse(line.startsWith("顺便") || line.startsWith("顺手"), "Phrasing must not start with 顺便/顺手: $line")
+            }
+        }
+        for (line in OrderGenerator.upgradeGpuPhrasings("RX7600", 2199) + OrderGenerator.upgradeCpuPhrasings("i7-13700K", 1999)) {
+            assertFalse("或更高" in line || "或更强" in line || "以上级别" in line || "预算够用" in line, "Capped upgrade must not mislead: $line")
+            assertTrue("2,199" in line || "1,999" in line || "2199" in line || "1999" in line, "Capped upgrade should state budget cap: $line")
         }
     }
 
