@@ -17,23 +17,27 @@ class WorkshopOrdersTest {
             OrderGenerator.lowDurabilityGpuPhrasings,
             OrderGenerator.lowDurabilityRamPhrasings,
             OrderGenerator.lowDurabilityDrivePhrasings,
+            OrderGenerator.lowDurabilityCpuPhrasings,
+            OrderGenerator.lowDurabilityPsuPhrasings,
+            OrderGenerator.lowDurabilityCoolerPhrasings,
+            OrderGenerator.lowDurabilityBoardPhrasings,
             OrderGenerator.looseContactPhrasings,
             OrderGenerator.pastePhrasings,
             OrderGenerator.reinstallOsPhrasings,
-            OrderGenerator.upgradeRamPhrasings(32),
-            OrderGenerator.upgradeStoragePhrasings(2000),
-            OrderGenerator.upgradeGpuPhrasings("RTX 4070 SUPER"),
-            OrderGenerator.upgradeCpuPhrasings("i7-13700K"),
+            OrderGenerator.upgradeRamPhrasings(32, "内存-三星-DDR4-8G-2666"),
+            OrderGenerator.upgradeStoragePhrasings(2000, "硬盘-西数-NVMe-1T"),
+            OrderGenerator.limitedUpgradePhrasings("显卡", "蓝宝石-RX6600-8G", "微星-RTX3060-12G ~ 微星-RTX4060-8G"),
+            OrderGenerator.unlimitedUpgradePhrasings("显卡", "蓝宝石-RX6600-8G"),
+            OrderGenerator.downgradeBoundedPhrasings("显卡", false, "英伟达-RTX5080-16G", "蓝宝石-RX7800XT-16G ~ AMD-RX9070XT-16G"),
+            OrderGenerator.downgradeBoundedPhrasings("显卡", true, "英伟达-RTX5080-16G", "蓝宝石-RX7800XT-16G ~ AMD-RX9070XT-16G"),
+            OrderGenerator.downgradeAnyPhrasings("显卡", false, "英伟达-RTX5080-16G"),
+            OrderGenerator.downgradeAnyPhrasings("显卡", true, "英伟达-RTX5080-16G"),
+            OrderGenerator.missingPartStoryPhrasings("显卡"),
             OrderGenerator.changeCasePhrasings(CaseStyle.White),
             OrderGenerator.hardVagueDiagnosisPhrasings,
-            OrderGenerator.customBuildBenchmarkPhrasings("整机综合跑分 ≥ 14500", 11400),
-            OrderGenerator.upgradeBenchmarkPhrasings("显卡跑分 ≥ 22000", 6479),
-            OrderGenerator.unlimitedUpgradePhrasings("显卡"),
-            OrderGenerator.flexibleReplacePhrasings("显卡"),
-            OrderGenerator.downgradeBoundedPhrasings("显卡", false),
-            OrderGenerator.downgradeBoundedPhrasings("显卡", true),
-            OrderGenerator.downgradeAnyPhrasings("显卡", false),
-            OrderGenerator.downgradeAnyPhrasings("显卡", true),
+            OrderGenerator.customBuildBenchmarkPhrasings("整机综合跑分 ≥ 14500", 0),
+            OrderGenerator.customBuildUnlimitedPhrasings,
+            OrderGenerator.customBuildMaxSpecPhrasings,
         )
         for (bank in banks) {
             assertTrue(bank.distinct().size >= 10, "Expected >= 10 distinct phrasings, got ${bank.distinct().size}")
@@ -41,9 +45,9 @@ class WorkshopOrdersTest {
                 assertFalse(line.startsWith("顺便") || line.startsWith("顺手"), "Phrasing must not start with 顺便/顺手: $line")
             }
         }
-        for (line in OrderGenerator.upgradeGpuPhrasings("RX7600", 2199) + OrderGenerator.upgradeCpuPhrasings("i7-13700K", 1999)) {
-            assertFalse("或更高" in line || "或更强" in line || "以上级别" in line || "预算够用" in line, "Capped upgrade must not mislead: $line")
-            assertTrue("2,199" in line || "1,999" in line || "2199" in line || "1999" in line, "Capped upgrade should state budget cap: $line")
+        for (line in OrderGenerator.limitedUpgradePhrasings("显卡", "蓝宝石-RX6600-8G", "微星-RTX3060-12G ~ 微星-RTX4060-8G")) {
+            assertFalse("预算不封顶" in line || "顶配随便" in line, "Limited upgrade must not mislead: $line")
+            assertTrue("1~3" in line, "Limited upgrade should state 1~3 tier range: $line")
         }
     }
 
@@ -219,8 +223,9 @@ class WorkshopOrdersTest {
         val repNewInvoice = assertNotNull(evalReplaced.invoice)
         assertEquals((Product.Rx6600.price * 1.50).roundToInt() + 400, repNewInvoice.totalAmount)
 
-        // Verify 3★ Blind Diagnosis order adds 专家诊断费 (BlindDiagnosisBaseFee * laborMultiplier)
-        val blindOrder = brokenOrder.copy(id = 503, difficulty = OrderDifficulty.Hard, title = "盲检排障 · 游戏卡顿")
+        // Verify 3★ Blind Diagnosis order adds fixed ¥500 专家检查费
+        assertEquals(500, BlindDiagnosisBaseFee)
+        val blindOrder = brokenOrder.copy(id = 503, difficulty = OrderDifficulty.Hard, title = "盲检排障 · 神秘铁盒")
         val blindSession = RepairSession(balance = 2_000, reputationStars = 0, availableOrders = listOf(blindOrder))
             .acceptOrder(503, 0)
             .updateBench(0) {
@@ -230,7 +235,7 @@ class WorkshopOrdersTest {
         val (_, evalBlind) = blindSession.submitOrder(503)
         assertTrue(evalBlind.passed, evalBlind.feedback)
         val blindInvoice = assertNotNull(evalBlind.invoice)
-        assertTrue(blindInvoice.lines.any { "专家诊断费" in it.label && it.amount == BlindDiagnosisBaseFee })
+        assertTrue(blindInvoice.lines.any { "专家检查费" in it.label && it.amount == BlindDiagnosisBaseFee })
         assertEquals(Product.Rx6600.price + 400 + BlindDiagnosisBaseFee, blindInvoice.totalAmount)
     }
 
@@ -416,14 +421,26 @@ class WorkshopOrdersTest {
             customerBuild = StoredComputer(ComputerAssembly(origParts.keys), origParts, ComputerPart.SolidStateDrive),
             originalSnapshot = OriginalBuildSnapshot.fromParts(origParts),
         )
-        // Player installs overkill Psu2200Plat (¥3499) + CoolerLt720 (¥799)
-        val session = RepairSession(balance = 10_000, powerMeterLevel = 1, thermalMeterLevel = 1, availableOrders = listOf(order))
+        // Overkill Psu2200Plat (¥3499) + CoolerLt720 (¥799) are REJECTED (prevents arbitrage & player loss)
+        val overkillSession = RepairSession(balance = 10_000, powerMeterLevel = 1, thermalMeterLevel = 1, availableOrders = listOf(order))
             .acceptOrder(801, 0)
             .updateBench(0) { slot ->
                 slot.copy(
                     parts = slot.parts +
                         (ComputerPart.PowerSupply to Product.Psu2200Plat.newPart()) +
                         (ComputerPart.Cooler to Product.CoolerLt720.newPart()),
+                )
+            }
+            .markBootVerified()
+        assertFalse(overkillSession.evaluateOrder(801).passed)
+
+        // Installing exact lowest qualifying PSU (Psu650Gold) + Cooler (CoolerAk620) PASSES & bills at exact markup
+        val session = overkillSession
+            .updateBench(0) { slot ->
+                slot.copy(
+                    parts = slot.parts +
+                        (ComputerPart.PowerSupply to Product.Psu650Gold.newPart()) +
+                        (ComputerPart.Cooler to Product.CoolerAk620.newPart()),
                 )
             }
             .markBootVerified()
@@ -689,31 +706,67 @@ class WorkshopOrdersTest {
             .buyTool(ShopTool.PowerMeter)
             .buyTool(ShopTool.ThermalMeter)
         val seenGpus = mutableSetOf<Product>()
-        val seenUpgradeGpus = mutableSetOf<String>()
-        var sawFlexible = false
+        var sawLimited = false
         var sawUnlimited = false
-        var sawMissing = false
+        var sawDowngradeBounded = false
+        var sawDowngradeAny = false
+        var sawMissingSpec = false
+        var sawMissingFree = false
+        var sawExpandRam = false
+        var sawExpandStorage = false
+        var sawCustomOverall = false
+        var sawCustomMetric = false
+        var sawCustomUnlimited = false
+        var sawCustomMaxSpec = false
         var sawBlindPersona = false
-        for (seed in 1..40) {
+        for (seed in 1..60) {
             for (order in OrderGenerator.generateBoard(unlocked, seed)) {
                 assertFalse("预算封顶" in order.description, "Order description must not leak budget cap: ${order.description}")
+                assertFalse(order.description.startsWith("顺便") || order.description.startsWith("顺手"), "Description must not start with 顺便/顺手: ${order.description}")
+                if (order.difficulty == OrderDifficulty.Easy) {
+                    assertEquals(1, order.requirements.size, "1★ Easy order must have exactly 1 problem: ${order.requirements}")
+                }
+                if (order.difficulty == OrderDifficulty.Medium) {
+                    assertTrue(order.requirements.size in 2..3, "2★ Medium order must have 2..3 problems: ${order.requirements}")
+                }
                 order.customerBuild?.parts?.get(ComputerPart.GraphicsCard)?.product?.let { seenGpus += it }
                 for (req in order.requirements) {
-                    if (req is OrderRequirement.UpgradeGpu) seenUpgradeGpus += req.minLabel
-                    if (req is OrderRequirement.FlexibleReplace) sawFlexible = true
+                    if (req is OrderRequirement.LimitedUpgrade) sawLimited = true
                     if (req is OrderRequirement.UnlimitedUpgrade) sawUnlimited = true
-                    if (req is OrderRequirement.ReplaceMissingPart) sawMissing = true
+                    if (req is OrderRequirement.DowngradePart) {
+                        if (req.minTier > 0) sawDowngradeBounded = true else sawDowngradeAny = true
+                    }
+                    if (req is OrderRequirement.ReplaceMissingPart) {
+                        if (req.targetProductName.isNotBlank()) sawMissingSpec = true else sawMissingFree = true
+                    }
+                    if (req is OrderRequirement.UpgradeRam && req.requiredTier >= 0) sawExpandRam = true
+                    if (req is OrderRequirement.UpgradeStorage && req.requiredTier >= 0) sawExpandStorage = true
+                    if (req is OrderRequirement.ReachBenchmark) {
+                        if (req.metric == BenchmarkMetric.Overall) sawCustomOverall = true else sawCustomMetric = true
+                    }
+                    if (req == OrderRequirement.CustomBuildAny) sawCustomUnlimited = true
+                    if (req == OrderRequirement.CustomBuildMaxSpec) sawCustomMaxSpec = true
                 }
                 if (order.difficulty == OrderDifficulty.Hard && order.title.startsWith("盲检排障")) {
                     sawBlindPersona = true
+                    assertTrue(order.requirements.size in 3..4, "3★ Blind Diagnosis must have 3..4 broken parts, got ${order.requirements.size}")
+                    assertTrue(order.requirements.all { it is OrderRequirement.FixLowDurability })
                 }
             }
         }
         assertTrue(seenGpus.size >= 8, "Expected diverse GPUs across builds, saw $seenGpus")
-        assertTrue(seenUpgradeGpus.size >= 5, "Expected diverse GPU upgrade targets, saw $seenUpgradeGpus")
-        assertTrue(sawFlexible, "Expected FlexibleReplace orders to spawn")
+        assertTrue(sawLimited, "Expected LimitedUpgrade orders to spawn")
         assertTrue(sawUnlimited, "Expected UnlimitedUpgrade orders to spawn")
-        assertTrue(sawMissing, "Expected ReplaceMissingPart orders to spawn")
+        assertTrue(sawDowngradeBounded, "Expected bounded DowngradePart orders to spawn")
+        assertTrue(sawDowngradeAny, "Expected unbounded DowngradePart orders to spawn")
+        assertTrue(sawMissingSpec, "Expected specified ReplaceMissingPart orders to spawn")
+        assertTrue(sawMissingFree, "Expected free ReplaceMissingPart orders to spawn")
+        assertTrue(sawExpandRam, "Expected same-tier UpgradeRam orders to spawn")
+        assertTrue(sawExpandStorage, "Expected same-tier UpgradeStorage orders to spawn")
+        assertTrue(sawCustomOverall, "Expected 3★ Overall benchmark CustomBuild to spawn")
+        assertTrue(sawCustomMetric, "Expected 3★ Metric benchmark CustomBuild to spawn")
+        assertTrue(sawCustomUnlimited, "Expected 3★ Unlimited CustomBuild to spawn")
+        assertTrue(sawCustomMaxSpec, "Expected 3★ MaxSpec CustomBuild to spawn")
         assertTrue(sawBlindPersona, "Expected BlindPersona 3★ mystery orders to spawn")
     }
 
@@ -798,14 +851,25 @@ class WorkshopOrdersTest {
         assertTrue(OrderGenerator.downgradeAnyPhrasings("显卡").none { "二手" in it })
         assertTrue(OrderGenerator.downgradeSpecificPhrasings("显卡", "RTX 4060").none { "二手" in it })
 
-        // Verify encode/decode roundtrip
-        val dg = OrderRequirement.DowngradePart(ComputerPart.GraphicsCard, 7, 5, 7, "")
+        // Verify encode/decode roundtrip for all new & legacy requirements
+        val dg = OrderRequirement.DowngradePart(ComputerPart.GraphicsCard, 7, 4, 6, "")
         assertEquals(dg, OrderRequirement.decode(dg.encode()))
         val dgSpec = OrderRequirement.DowngradePart(ComputerPart.GraphicsCard, 7, 3, 3, Product.Rtx4060.name)
         assertEquals(dgSpec, OrderRequirement.decode(dgSpec.encode()))
+        val limUp = OrderRequirement.LimitedUpgrade(ComputerPart.GraphicsCard, 2, 3)
+        assertEquals(limUp, OrderRequirement.decode(limUp.encode()))
+        val missSpec = OrderRequirement.ReplaceMissingPart(ComputerPart.GraphicsCard, 2599, Product.Rtx4060.name)
+        assertEquals(missSpec, OrderRequirement.decode(missSpec.encode()))
+        val expRam = OrderRequirement.UpgradeRam(32, 0)
+        assertEquals(expRam, OrderRequirement.decode(expRam.encode()))
+        val expDisk = OrderRequirement.UpgradeStorage(4000, 6)
+        assertEquals(expDisk, OrderRequirement.decode(expDisk.encode()))
+        assertEquals(OrderRequirement.CustomBuildAny, OrderRequirement.decode(OrderRequirement.CustomBuildAny.encode()))
+        assertEquals(OrderRequirement.CustomBuildMaxSpec, OrderRequirement.decode(OrderRequirement.CustomBuildMaxSpec.encode()))
         assertEquals(OrderRequirement.JustBoot, OrderRequirement.decode(OrderRequirement.JustBoot.encode()))
 
-        // 1. Bounded downgrade (RogRtx4070TiWhite tier 7 -> tier 5..7, 平级或低2级): Rx6600 (tier 0) fails, Rtx4070Super (tier 5) passes
+        // 1. Bounded downgrade (RogRtx4070TiWhite tier 7 -> strictly -1..-3 = tier 4..6):
+        // Same-tier (tier 7) and too-low (Rx6600 tier 0) fail; Rtx4070Super (tier 5) passes!
         val origParts = mapOf(
             ComputerPart.Chassis to Product.Frame4000D.newPart().copy(instanceId = 4001L),
             ComputerPart.SidePanel to Product.Frame4000D.newPart().copy(instanceId = 4002L),
@@ -824,19 +888,24 @@ class WorkshopOrdersTest {
             difficulty = OrderDifficulty.Easy,
             kind = OrderKind.RepairOrUpgrade,
             customerName = "玩家阿K",
-            title = "小幅降级 · 显卡",
-            description = "别太差",
+            title = "有限降级 · 显卡",
+            description = "低 1~3 级",
             requirements = listOf(dg),
             customerBuild = StoredComputer(ComputerAssembly(origParts.keys), origParts, ComputerPart.SolidStateDrive),
             originalSnapshot = OriginalBuildSnapshot.fromParts(origParts),
         )
         val acceptedDg = RepairSession(balance = 5_000, availableOrders = listOf(dgOrder)).acceptOrder(995, 0)
-        // Too low (Rx6600 = tier 0 < minTier 5) -> rejected
+        // Same tier (RogRtx4070TiWhite = tier 7) -> rejected
+        val sameTier = acceptedDg.updateBench(0) {
+            it.copy(parts = it.parts + (ComputerPart.GraphicsCard to Product.RogRtx4070TiWhite.newPart()))
+        }.markBootVerified()
+        assertFalse(sameTier.evaluateOrder(995).passed)
+        // Too low (Rx6600 = tier 0 < minTier 4) -> rejected
         val tooLow = acceptedDg.updateBench(0) {
             it.copy(parts = it.parts + (ComputerPart.GraphicsCard to Product.Rx6600.newPart()))
         }.markBootVerified()
         assertFalse(tooLow.evaluateOrder(995).passed)
-        // Within tier 5..7 (Rtx4070Super = tier 5) -> passes & bills Rtx4070Super * 1.2 + 200
+        // Within tier 4..6 (Rtx4070Super = tier 5) -> passes & bills Rtx4070Super * 1.2 + 200
         val okDg = acceptedDg.updateBench(0) {
             it.copy(parts = it.parts + (ComputerPart.GraphicsCard to Product.Rtx4070Super.newPart()))
         }.markBootVerified()
@@ -844,8 +913,7 @@ class WorkshopOrdersTest {
         assertTrue(dgEval.passed, dgEval.feedback)
         assertEquals((Product.Rtx4070Super.price * 1.2).roundToInt() + 200, dgEval.invoice?.totalAmount)
 
-        // 2. JustBoot order with PowerMeter & ThermalMeter unlocked:
-        // Installing 500W Bronze PSU + 95W AXP90 Cooler on i7-14700K (230W) + RTX 4070 Ti (285W) STILL PASSES!
+        // 2. Legacy JustBoot order with PowerMeter & ThermalMeter unlocked still evaluates properly
         val justBootOrder = WorkshopOrder(
             id = 996,
             difficulty = OrderDifficulty.Easy,
@@ -875,17 +943,16 @@ class WorkshopOrdersTest {
         val (_, jbEval) = jbSession.submitOrder(996)
         assertTrue(jbEval.passed, jbEval.feedback)
 
-        // 3. Verify PSU & Cooler never appear in FlexibleReplace, UnlimitedUpgrade, or DowngradePart across 40 seeds
+        // 3. Verify PSU & Cooler never appear in LimitedUpgrade, UnlimitedUpgrade, or DowngradePart across 40 seeds
         val unlocked = RepairSession(balance = 10_000)
             .buyTool(ShopTool.SystemUsb)
             .buyTool(ShopTool.PowerMeter)
             .buyTool(ShopTool.ThermalMeter)
         var sawDowngrade = false
-        var sawJustBoot = false
         for (seed in 1..40) {
             for (order in OrderGenerator.generateBoard(unlocked, seed)) {
                 for (req in order.requirements) {
-                    if (req is OrderRequirement.FlexibleReplace) {
+                    if (req is OrderRequirement.LimitedUpgrade) {
                         assertFalse(req.slot == ComputerPart.PowerSupply || req.slot == ComputerPart.Cooler)
                     }
                     if (req is OrderRequirement.UnlimitedUpgrade) {
@@ -895,11 +962,244 @@ class WorkshopOrdersTest {
                         sawDowngrade = true
                         assertFalse(req.slot == ComputerPart.PowerSupply || req.slot == ComputerPart.Cooler)
                     }
-                    if (req == OrderRequirement.JustBoot) sawJustBoot = true
                 }
             }
         }
         assertTrue(sawDowngrade, "Expected DowngradePart orders to spawn")
-        assertTrue(sawJustBoot, "Expected JustBoot orders to spawn")
+    }
+
+    @Test
+    fun ramUpgradeBudgetCovers8GbTo32GbAndEasyUpgradeHasOriginalOs() {
+        val session = RepairSession(balance = 10_000)
+        var saw8GbTo32Gb = false
+        for (seed in 1..120) {
+            for (order in OrderGenerator.generateBoard(session, seed)) {
+                val ramReq = order.requirements.filterIsInstance<OrderRequirement.UpgradeRam>().firstOrNull() ?: continue
+                val build = order.customerBuild ?: continue
+                val origRam = build.parts[ComputerPart.MemoryLeft]?.product ?: continue
+                val origGb = ComputerPart.memorySlots.mapNotNull { build.parts[it] }.sumOf { it.specification.capacityGb }
+                val dimms = build.parts[ComputerPart.Motherboard]?.product?.board?.dimms ?: 4
+                assertTrue(ramReq.requiredTier >= 0, "Expansion order must lock to original RAM tier")
+                assertEquals(productTierIndex(origRam), ramReq.requiredTier)
+                assertTrue(dimms >= 4, "Expansion order must use a 4-DIMM motherboard")
+                if (origGb == 8 && ramReq.minTotalGb == 32) {
+                    saw8GbTo32Gb = true
+                }
+                if (order.difficulty == OrderDifficulty.Easy) {
+                    val disk = build.parts[build.preferredDisk]
+                    assertNotNull(disk, "Easy UpgradeRam order must have a boot disk")
+                    assertEquals(DiskSystem.Original, disk.system, "Easy UpgradeRam order must have DiskSystem.Original")
+                }
+            }
+        }
+        assertTrue(saw8GbTo32Gb, "Expected at least one 8GB->32GB UpgradeRam order across 120 seeds")
+    }
+
+    @Test
+    fun strictTaskSettlementRulesPreventArbitrageAndMatchUserSpec() {
+        val baseParts = mapOf(
+            ComputerPart.Chassis to Product.Frame4000D.newPart().copy(instanceId = 5001L),
+            ComputerPart.SidePanel to Product.Frame4000D.newPart().copy(instanceId = 5002L),
+            ComputerPart.Motherboard to Product.RogZ790A.newPart().copy(durability = 90, instanceId = 5003L),
+            ComputerPart.Processor to Product.I5_13600KF.newPart().copy(durability = 90, hasPaste = true, instanceId = 5004L),
+            ComputerPart.Cooler to Product.CoolerAx120.newPart().copy(durability = 90, instanceId = 5005L), // 180W (adequate for 150W CPU)
+            ComputerPart.MemoryLeft to Product.SamsungDdr4_16G_3200.newPart().copy(durability = 90, instanceId = 5006L),
+            ComputerPart.MemoryRight to Product.SamsungDdr4_16G_3200.newPart().copy(durability = 90, instanceId = 5007L), // 2x16GB = 32GB
+            ComputerPart.SolidStateDrive to Product.WdSn770_2T.newPart().copy(durability = 90, system = DiskSystem.Original, instanceId = 5008L),
+            ComputerPart.PowerSupply to Product.Psu500Bronze.newPart().copy(durability = 90, instanceId = 5009L), // 500W (adequate for 150+115+12=277W)
+            ComputerPart.GraphicsCard to Product.Rtx4060.newPart().copy(durability = 90, instanceId = 5010L),
+            ComputerPart.MotherboardCable to Product.BoardLead.newPart().copy(instanceId = 5011L),
+            ComputerPart.GraphicsCable to Product.VideoLead.newPart().copy(instanceId = 5012L),
+        )
+
+        // 1. Multi-GPU rejection across ALL orders (never accept 2nd GPU!)
+        val twoGpuOrder = WorkshopOrder(
+            id = 6001,
+            difficulty = OrderDifficulty.Hard,
+            kind = OrderKind.CustomBuild,
+            customerName = "极客老郑",
+            title = "从0装机 · 全等级无限制",
+            description = "不限配置",
+            requirements = listOf(OrderRequirement.CustomBuildAny),
+        )
+        val twoGpuParts = baseParts +
+            (ComputerPart.GraphicsCard2 to Product.Rtx4060.newPart()) +
+            (ComputerPart.GraphicsCable2 to Product.VideoLead.newPart())
+        val twoGpuSession = RepairSession(balance = 50_000, hasSystemUsb = true, availableOrders = listOf(twoGpuOrder))
+            .acceptOrder(6001, 0)
+            .updateBench(0) { it.copy(assembly = ComputerAssembly(twoGpuParts.keys), parts = twoGpuParts) }
+            .markBootVerified()
+        val twoGpuEval = twoGpuSession.evaluateOrder(6001)
+        assertFalse(twoGpuEval.passed)
+        assertTrue("1 张显卡" in twoGpuEval.feedback, twoGpuEval.feedback)
+
+        // 2. RAM Model Upgrade (LimitedUpgrade +1..+3): accepts multi-stick, rejects same-tier, caps billed capacity at orig 32GB!
+        val ramTier2 = productTierIndex(Product.SamsungDdr4_16G_3200) // tier 2
+        val ramUpgradeOrder = WorkshopOrder(
+            id = 6002,
+            difficulty = OrderDifficulty.Easy,
+            kind = OrderKind.RepairOrUpgrade,
+            customerName = "程序员小川",
+            title = "有限升级 · 内存",
+            description = "升级高1~3级",
+            requirements = listOf(OrderRequirement.LimitedUpgrade(ComputerPart.MemoryLeft, ramTier2, 3)),
+            customerBuild = StoredComputer(ComputerAssembly(baseParts.keys), baseParts, ComputerPart.SolidStateDrive),
+            originalSnapshot = OriginalBuildSnapshot.fromParts(baseParts),
+        )
+        val ramUpBase = RepairSession(balance = 10_000, availableOrders = listOf(ramUpgradeOrder)).acceptOrder(6002, 0)
+        // Same-tier rejected
+        val ramSameTier = ramUpBase.updateBench(0) {
+            it.copy(
+                parts = it.parts +
+                    (ComputerPart.MemoryLeft to Product.SamsungDdr4_16G_3200.newPart()) +
+                    (ComputerPart.MemoryRight to Product.SamsungDdr4_16G_3200.newPart()),
+            )
+        }.markBootVerified()
+        assertFalse(ramSameTier.evaluateOrder(6002).passed)
+        // +4 tier (tier 6) rejected
+        val ramTooHigh = ramUpBase.updateBench(0) {
+            val p = (it.parts - ComputerPart.MemoryRight) + (ComputerPart.MemoryLeft to Product.SamsungDdr5_32G_6000.newPart())
+            it.copy(assembly = ComputerAssembly(p.keys), parts = p)
+        }.markBootVerified()
+        assertFalse(ramTooHigh.evaluateOrder(6002).passed)
+        // +3 tier (tier 5, HynixDdr5_16G_5600) with 4 sticks = 64GB -> PASSES, but ONLY 32GB (2 sticks) is billed!
+        val ramExcessParts = baseParts +
+            (ComputerPart.MemoryLeft to Product.HynixDdr5_16G_5600.newPart()) +
+            (ComputerPart.MemoryRight to Product.HynixDdr5_16G_5600.newPart()) +
+            (ComputerPart.MemoryThird to Product.HynixDdr5_16G_5600.newPart()) +
+            (ComputerPart.MemoryFourth to Product.HynixDdr5_16G_5600.newPart())
+        val ramExcess = ramUpBase.updateBench(0) {
+            it.copy(assembly = ComputerAssembly(ramExcessParts.keys), parts = ramExcessParts)
+        }.markBootVerified()
+        val (_, ramUpEval) = ramExcess.submitOrder(6002)
+        assertTrue(ramUpEval.passed, ramUpEval.feedback)
+        val expected2SticksBill = (Product.HynixDdr5_16G_5600.price * 1.2).roundToInt() * 2 + 200
+        assertEquals(expected2SticksBill, ramUpEval.invoice?.totalAmount)
+
+        // 3. RAM Expansion (UpgradeRam with requiredTier = 0): rejects upgraded model, accepts 3 added same-tier sticks (8->32GB)
+        val expandParts = (baseParts - ComputerPart.MemoryRight) +
+            (ComputerPart.MemoryLeft to Product.SamsungDdr4_8G_2666.newPart().copy(durability = 65, instanceId = 5006L))
+        val expandOrder = WorkshopOrder(
+            id = 6003,
+            difficulty = OrderDifficulty.Easy,
+            kind = OrderKind.RepairOrUpgrade,
+            customerName = "学生可乐",
+            title = "内存扩容至 32GB",
+            description = "扩到32GB",
+            requirements = listOf(OrderRequirement.UpgradeRam(32, requiredTier = 0)),
+            customerBuild = StoredComputer(ComputerAssembly(expandParts.keys), expandParts, ComputerPart.SolidStateDrive),
+            originalSnapshot = OriginalBuildSnapshot.fromParts(expandParts),
+        )
+        val expBase = RepairSession(balance = 10_000, availableOrders = listOf(expandOrder)).acceptOrder(6003, 0)
+        // Trying to upgrade model (tier 2) fails!
+        val expUpgradedModel = expBase.updateBench(0) {
+            val p = it.parts +
+                (ComputerPart.MemoryRight to Product.SamsungDdr4_16G_3200.newPart()) +
+                (ComputerPart.MemoryThird to Product.SamsungDdr4_16G_3200.newPart())
+            it.copy(assembly = ComputerAssembly(p.keys), parts = p)
+        }.markBootVerified()
+        assertFalse(expUpgradedModel.evaluateOrder(6003).passed)
+        // Adding 3 same-tier 8G sticks (total 32GB) passes & bills all 3 added sticks!
+        val expSameTier = expBase.updateBench(0) {
+            val p = it.parts +
+                (ComputerPart.MemoryRight to Product.SamsungDdr4_8G_2666.newPart()) +
+                (ComputerPart.MemoryThird to Product.SamsungDdr4_8G_2666.newPart()) +
+                (ComputerPart.MemoryFourth to Product.SamsungDdr4_8G_2666.newPart())
+            it.copy(assembly = ComputerAssembly(p.keys), parts = p)
+        }.markBootVerified()
+        val (_, expEval) = expSameTier.submitOrder(6003)
+        assertTrue(expEval.passed, expEval.feedback)
+        assertEquals((Product.SamsungDdr4_8G_2666.price * 1.2).roundToInt() * 3 + 200, expEval.invoice?.totalAmount)
+
+        // 4. Consequential Cooler & PSU upgrade when upgrading CPU from i5-13600KF (150W) to i9-14900KS (255W):
+        // Orig cooler 180W < 255W -> lowest qualifying CoolerFrozen240 (260W, ¥369) accepted & reimbursed + ¥20 paste!
+        // Orig PSU 500W >= 255+115+12=382W -> PSU still adequate; upgrading GPU to RTX 5090 (575W) makes required = 255+575+12 = 842W -> lowest qualifying Focus850White (850W, ¥899)!
+        val cpuTier = productTierIndex(Product.I5_13600KF)
+        val gpuTier = productTierIndex(Product.Rtx4060)
+        val conseqOrder = WorkshopOrder(
+            id = 6004,
+            difficulty = OrderDifficulty.Medium,
+            kind = OrderKind.RepairOrUpgrade,
+            customerName = "主播阿明",
+            title = "综合委托 · 2 项需求",
+            description = "CPU和显卡无上限升级",
+            requirements = listOf(
+                OrderRequirement.UnlimitedUpgrade(ComputerPart.Processor, cpuTier),
+                OrderRequirement.UnlimitedUpgrade(ComputerPart.GraphicsCard, gpuTier),
+            ),
+            customerBuild = StoredComputer(ComputerAssembly(baseParts.keys), baseParts, ComputerPart.SolidStateDrive),
+            originalSnapshot = OriginalBuildSnapshot.fromParts(baseParts),
+        )
+        val conseqBase = RepairSession(balance = 50_000, powerMeterLevel = 1, thermalMeterLevel = 1, availableOrders = listOf(conseqOrder))
+            .acceptOrder(6004, 0)
+        // Installing overkill PSU (2200W) is rejected
+        val conseqOverkill = conseqBase.updateBench(0) {
+            it.copy(
+                parts = it.parts +
+                    (ComputerPart.Processor to Product.I9_14900KS.newPart().copy(hasPaste = true)) +
+                    (ComputerPart.GraphicsCard to Product.Rtx5090.newPart()) +
+                    (ComputerPart.Cooler to Product.CoolerFrozen240.newPart()) +
+                    (ComputerPart.PowerSupply to Product.Psu2200Plat.newPart()),
+            )
+        }.markBootVerified()
+        assertFalse(conseqOverkill.evaluateOrder(6004).passed)
+        // Installing exact lowest qualifying Cooler (CoolerFrozen240) + PSU (Focus850White) PASSES & reimburses all 4 parts + paste + labor!
+        val conseqOk = conseqBase.updateBench(0) {
+            it.copy(
+                parts = it.parts +
+                    (ComputerPart.Processor to Product.I9_14900KS.newPart().copy(hasPaste = true)) +
+                    (ComputerPart.GraphicsCard to Product.Rtx5090.newPart()) +
+                    (ComputerPart.Cooler to Product.CoolerFrozen240.newPart()) +
+                    (ComputerPart.PowerSupply to Product.Focus850White.newPart()),
+            )
+        }.markBootVerified()
+        val (_, conseqEval) = conseqOk.submitOrder(6004)
+        assertTrue(conseqEval.passed, conseqEval.feedback)
+        val expectedConseqTotal =
+            (Product.Rtx5090.price * 1.2).roundToInt() +
+                (Product.I9_14900KS.price * 1.2).roundToInt() +
+                (Product.Focus850White.price * 1.2).roundToInt() +
+                (Product.CoolerFrozen240.price * 1.2).roundToInt() +
+                PasteChargePerUse + 300
+        assertEquals(expectedConseqTotal, conseqEval.invoice?.totalAmount)
+
+        // 5. 3★ CustomBuildMaxSpec rejects non-top case (Frame4000D) and accepts full top-spec (NorthWalnut + HeroZ890 + U9 285K + LT720 + single RTX 5090 + 2200W + DDR5-7200 + 990 Pro 4T)
+        val maxOrder = WorkshopOrder(
+            id = 6005,
+            difficulty = OrderDifficulty.Hard,
+            kind = OrderKind.CustomBuild,
+            customerName = "老板老王",
+            title = "从0装机 · 全店最高配",
+            description = "全店最高配",
+            requirements = listOf(OrderRequirement.CustomBuildMaxSpec),
+        )
+        val maxParts = mapOf(
+            ComputerPart.Chassis to Product.NorthWalnut.newPart(),
+            ComputerPart.SidePanel to Product.NorthWalnut.newPart(),
+            ComputerPart.Motherboard to Product.HeroZ890.newPart(),
+            ComputerPart.Processor to Product.I9_14900KS.newPart().copy(hasPaste = true),
+            ComputerPart.Cooler to Product.CoolerLt720.newPart(),
+            ComputerPart.MemoryLeft to Product.HynixDdr5_32G_7200.newPart(),
+            ComputerPart.SolidStateDrive to Product.Pro990_4T.newPart().copy(system = DiskSystem.Reinstalled),
+            ComputerPart.PowerSupply to Product.Psu2200Plat.newPart(),
+            ComputerPart.GraphicsCard to Product.Rtx5090.newPart(),
+            ComputerPart.MotherboardCable to Product.BoardLeadBlack.newPart(),
+            ComputerPart.GraphicsCable to Product.VideoLeadBlack.newPart(),
+        )
+        val maxBase = RepairSession(balance = 100_000, hasSystemUsb = true, availableOrders = listOf(maxOrder)).acceptOrder(6005, 0)
+        // Wrong case (Frame4000D) fails
+        val wrongCaseParts = maxParts +
+            (ComputerPart.Chassis to Product.Frame4000D.newPart()) +
+            (ComputerPart.SidePanel to Product.Frame4000D.newPart())
+        val wrongCaseSession = maxBase.updateBench(0) {
+            it.copy(assembly = ComputerAssembly(wrongCaseParts.keys), parts = wrongCaseParts, preferredDisk = ComputerPart.SolidStateDrive)
+        }.markBootVerified()
+        assertFalse(wrongCaseSession.evaluateOrder(6005).passed)
+        // Full top-spec passes!
+        val okMaxSession = maxBase.updateBench(0) {
+            it.copy(assembly = ComputerAssembly(maxParts.keys), parts = maxParts, preferredDisk = ComputerPart.SolidStateDrive)
+        }.markBootVerified()
+        val (_, maxEval) = okMaxSession.submitOrder(6005)
+        assertTrue(maxEval.passed, maxEval.feedback)
     }
 }

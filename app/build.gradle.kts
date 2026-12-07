@@ -55,8 +55,8 @@ android {
         applicationId = "com.gamedraft.preview"
         minSdk = 24
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.5.10"
+        versionCode = 14
+        versionName = "0.5.11"
     }
 
     signingConfigs {

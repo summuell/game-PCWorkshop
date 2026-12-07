@@ -210,7 +210,7 @@ internal const val PasteTubeUses = 10
 internal const val PasteChargePerUse = 20
 internal const val PasteCostPerUse = 5
 internal const val OsInstallBaseFee = 120
-internal const val BlindDiagnosisBaseFee = 200
+internal const val BlindDiagnosisBaseFee = 500
 internal const val StartingBalance = 2_000
 internal const val MaxDebtLimit = -10_000
 

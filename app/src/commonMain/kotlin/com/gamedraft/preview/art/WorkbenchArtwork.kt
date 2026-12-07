@@ -259,9 +259,10 @@ internal data class WorkbenchArtwork(
         Product.CoolerFrozen240 -> coolerAio240White
         Product.CoolerLt720 -> coolerAio360Black
         Product.SamsungDdr4_8G_2666, Product.SamsungDdr4_16G_3200 -> ramSamsungDdr4
-        Product.SamsungDdr5_16G_4800, Product.SamsungDdr5_32G_6000, Product.SamsungDdr5_32G_6800 -> ramSamsungDdr5
+        Product.SamsungDdr5_16G_4800, Product.SamsungDdr5_32G_6000 -> ramSamsungDdr5
         Product.HynixDdr4_8G_3200, Product.HynixDdr4_16G_3600 -> ramHynixDdr4
-        Product.HynixDdr5_16G_5600, Product.HynixDdr5_32G_6400, Product.HynixDdr5_32G_7200 -> ramHynixDdr5
+        Product.HynixDdr5_16G_5600, Product.HynixDdr5_32G_6400 -> ramHynixDdr5
+        Product.SamsungDdr5_32G_6800, Product.HynixDdr5_32G_7200 -> ramDdr5White
         Product.Rtx3060, Product.Rtx4060 -> gpuNvVentus
         Product.Rtx4070Super -> gpuNvDual
         Product.RogRtx4070TiWhite -> gpuRtx4070White
