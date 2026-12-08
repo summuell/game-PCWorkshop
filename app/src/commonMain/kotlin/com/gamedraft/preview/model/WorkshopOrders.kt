@@ -1845,551 +1845,7 @@ private fun failureFeedbackFor(req: OrderRequirement, order: WorkshopOrder): Str
 }
 
 internal object OrderGenerator {
-    internal val customerTitles = listOf(
-        "剪辑师", "设计师", "程序员", "摄影师", "插画师",
-        "大学生", "主播", "网管", "音乐人", "建模师",
-        "画师", "会计", "研究生", "老板", "老师",
-        "工程师", "编剧", "极客", "玩家", "达人",
-    )
-
-    internal val customerNames = listOf(
-        "阿K", "阿杰", "小满", "老周", "林晚", "大鹏",
-        "小陈", "小李", "苏苏", "老吴", "阿远", "小雨",
-        "大刘", "老王", "小张", "阿泽", "可乐", "团子",
-        "阿明", "小七", "老郑", "小北", "阿哲", "小川",
-    )
-
-    private fun pickCustomer(rng: Random, used: MutableSet<String>): String {
-        repeat(40) {
-            val candidate = customerTitles[rng.nextInt(customerTitles.size)] +
-                customerNames[rng.nextInt(customerNames.size)]
-            if (used.add(candidate)) return candidate
-        }
-        for (title in customerTitles) {
-            for (name in customerNames) {
-                val candidate = title + name
-                if (used.add(candidate)) return candidate
-            }
-        }
-        return "顾客${rng.nextInt(100, 999)}"
-    }
-
-    internal val powerShortagePhrasings = listOf(
-        "我跑了个分，结果跟网上查到的同配置分数差了一大截，麻烦老板帮我看看哪儿出了问题。",
-        "打游戏画面明显卡顿，甚至比朋友那台低配电脑还要卡，实在摸不着头脑，帮我查查吧。",
-        "总觉得这台机器没发挥出应有的实力，一进大型 3D 场景帧率就掉得离谱，麻烦帮我检测一下。",
-        "前阵子自己折腾换了点东西，结果现在跑测试分数低得吓人，帮我查查到底哪块拖了后腿。",
-        "朋友同款配置跑分比我高出好多，我这台软绵绵的使不上劲，老板帮我排查一下原因。",
-        "开高画质玩游戏卡成幻灯片，但也不死机不黑屏，就是性能完全拉不起来，麻烦帮我看看。",
-        "明明花了不少钱配的电脑，实测性能和网上评测差了快一半，心里特憋屈，帮我查清毛病吧。",
-        "渲染画面和玩游戏时总感觉被无形限速了，干啥都慢半拍，麻烦老板帮忙全面测一下。",
-        "电脑能正常开机进桌面，就是一干重活跑分低得离谱，实在找不出原因，麻烦帮我查查。",
-        "感觉整台机器使不出全力一样，跑啥测试分数都比别人低一大截，老板帮我诊断诊断。",
-    )
-
-    internal val coolingShortagePhrasings = listOf(
-        "风扇一跑起来呜呜狂转，机箱吹出来的风烫手，干重活时掉速特别严重，帮我查查怎么回事。",
-        "电脑能正常开机也不关机，但剪视频导出慢得离谱，机箱摸着滚烫，麻烦老板帮我看看。",
-        "打一会游戏感觉整机都在发烫，帧率越掉越狠，玩半小时就卡得没法操作了，帮我排查一下。",
-        "平时看网页还行，一开大型软件或渲染就特别卡，机箱里吵得像拖拉机一样，麻烦帮我查查。",
-        "机箱里面热烘烘的，干重活非常迟钝，越用越卡，老板帮我测测到底是哪儿出了状况。",
-        "前阵子折腾升级过之后，电脑一高负载就烫得厉害，跑分反而低得离谱，麻烦帮忙检查检查。",
-        "机器一干重活就喘不过气来，风扇转得像要起飞一样还是越来越卡，帮我查查毛病吧。",
-        "这电脑满载时候性能掉得太厉害了，摸着机箱侧板都烫手，麻烦老板帮我排查并处理妥当。",
-        "刚开机还挺顺畅，玩不了十分钟整机就热得厉害、画面开始一顿一顿的，帮我看看啥问题。",
-        "跑测试分数低得不正常，机箱出风口热浪滚滚的，声音还贼大，麻烦老板帮忙查清修好。",
-    )
-
-    internal val lowDurabilityGpuPhrasings = listOf(
-        "开机主机风扇都在转，就是显示器一直黑屏没信号，怎么折腾都不出画面。",
-        "昨天玩游戏玩着玩着突然花屏黑掉了，今天再开机屏幕彻底点不亮。",
-        "显示器线换了好几根还是提示无信号，主机灯亮着就是不出画面。",
-        "电脑能通电，风扇也在正常转，可显示器一点反应都没有，一直是黑屏。",
-        "早上开机屏幕一片漆黑，显示器接笔记本试过是好的，主机这边死活没画面。",
-        "最近玩游戏经常闪退花屏，今天开机直接彻底黑屏无信号了。",
-        "主机按下开关风扇正常转，可屏幕一直待机黑屏，完全看不到启动画面。",
-        "这台电脑之前画面偶尔闪烁花屏，今天干脆彻底点不亮显示器了。",
-        "主机通电听着有动静，但屏幕怎么折腾都一直黑着，急着用机器。",
-        "昨天还好好的，今天开机画面彻底没了，显示器只提示无信号输入。",
-    )
-
-    internal val lowDurabilityRamPhrasings = listOf(
-        "按下开机键风扇转了两下就卡住，屏幕黑着完全进不去，一点画面都没有。",
-        "电脑开不了机了，通电后黑屏没反应，之前还经常莫名其妙蓝屏死机。",
-        "最近开机越来越费劲，今天直接点不亮了，通电后就一直黑屏发呆。",
-        "主机通电风扇在转，但键盘灯都不亮，屏幕也一直黑着没反应。",
-        "这台机器用得有点久了，现在按下开关风扇响着，就是彻底进不去画面。",
-        "早上想开电脑写材料，按了开关除了机箱嗡嗡响，屏幕和键鼠啥反应都没有。",
-        "电脑突然彻底趴窝了，通电后风扇在转但既没画面也没动静。",
-        "之前运行软件老蓝屏报错，今天开机直接卡死黑屏，键鼠灯也不亮。",
-        "开机黑屏进不去，键盘鼠标都不通电，主机灯亮着却一点反应没有。",
-        "老机器突然点不亮了，通电有声音但屏幕一直是黑的，完全起不来。",
-    )
-
-    internal val lowDurabilityDrivePhrasings = listOf(
-        "开机半天进不去桌面，一直提示找不到启动设备。",
-        "昨天拷贝文件特别慢，今天开机直接进不去桌面，卡在报错界面了。",
-        "电脑通电有画面，但一直停在启动界面说找不到启动项。",
-        "这台电脑用了好几年，今天开机一直报错说检测不到启动设备，桌面根本进不去。",
-        "开机报错说没有可启动的设备，里面本来有系统的，突然就进不去了。",
-        "系统彻底进不去，自检完就停在黑底白字的报错界面不动了。",
-        "电脑能亮屏，但一直卡在开机引导报错页面，进不了桌面。",
-        "之前打开文件老卡顿，今天开机直接彻底进不去系统界面了。",
-        "开机找不到引导系统，反复重启还是卡在同一个报错画面。",
-        "能亮屏但死活进不去桌面，屏幕提示没有可用的启动设备。",
-    )
-
-    internal val lowDurabilityCpuPhrasings = listOf(
-        "开机机箱里故障灯常亮，屏幕一片黑，怎么重启都起不来。",
-        "前两天跑重活时突然啪一下黑屏，之后怎么按开关都再也点不亮了。",
-        "按下开关风扇狂转但屏幕死活不亮，凑近闻机箱里好像还有点怪味。",
-        "这台老机器用了好几年，最近频繁蓝屏死机，今天彻底罢工点不亮了。",
-        "主机通电风扇在转但屏幕一直黑着，完全过不了开机自检。",
-        "剪片子渲染到一半突然死机黑屏，之后怎么按开关都没画面了。",
-        "老机子跑满载时突然黑屏，现在通电风扇转两下就卡住没反应。",
-        "昨天玩着玩着突然定格死机，今天开机彻底黑屏点不亮了。",
-        "开机键盘灯都不亮，屏幕一直无信号，重启好几次都一样。",
-        "昨天还好好的，今天开机自检直接卡死，屏幕一片漆黑。",
-    )
-
-    internal val lowDurabilityPsuPhrasings = listOf(
-        "按下开机键主机一点动静都没有，连指示灯和风扇都不转。",
-        "昨天打雷跳闸之后，主机啪的一声响再也通不上电了。",
-        "插座和外接电线我都换着试过是好的，可主机按开关彻底没反应。",
-        "最近开机偶尔要按好几次开关才亮，今天彻底按不动、一点电都没有了。",
-        "玩游戏玩到一半突然啪一下全机断电，现在按开机键毫无反应。",
-        "主机插上电像块砖头一样毫无动静，连一点灯光都没有。",
-        "机箱底下嗡嗡响了好几个月，今天终于彻底罢工，电脑一点电都通不进去。",
-        "早上开机听到机箱底下轻微爆了一声，之后就再也没反应了。",
-        "按开机键瞬间风扇抽搐了一下就彻底没气了，再按怎么都没反应。",
-        "这台主机完全开不了机，后面开关拨来拨去也没半点动静。",
-    )
-
-    internal val lowDurabilityCoolerPhrasings = listOf(
-        "开机没几秒机箱里就嗡嗡怪响，接着直接啪一下自动断电黑屏了。",
-        "机箱里发出咯吱咯吱的异响，刚亮屏撑不过几秒就自动关机了。",
-        "现在一开机机箱里异常安静，可撑不过十秒钟就直接黑屏断电。",
-        "昨天开始一开机就莫名其妙秒关机，机箱里面感觉烫得吓人。",
-        "按下开关没几秒机箱里咯哒作响，紧接着屏幕一黑自己就熄火了。",
-        "前阵子觉得机箱里面声音越来越吵，今天开机几秒钟就直接黑屏关机了。",
-        "一通电机箱里就发出拖拉机一样的怪声，马上就自动断电关机了。",
-        "电脑一开机就热得特别快，连桌面都进不去几秒钟就自己断电了。",
-        "刚按下开机键能看到画面，可不到十秒就自动保护断电，反复试都这样。",
-        "这台主机开机撑不到进系统就突然熄火黑屏，怎么重启都熬不过十秒。",
-    )
-
-    internal val lowDurabilityBoardPhrasings = listOf(
-        "主机通电后外设接口全失灵，屏幕也点不亮，完全开不了机。",
-        "前两天不小心洒了半杯可乐进机箱，擦干后彻底开不了机了。",
-        "电脑反复重启黑屏，根本进不去正常画面，越折腾越点不亮。",
-        "开机机箱里指示灯乱闪了一通然后直接熄火，完全起不来。",
-        "外接键鼠和网口前阵子就时好时坏，今天直接彻底点不亮了。",
-        "这台老机子用了很多年，今天按下开关毫无反应，彻底开不了机。",
-        "雷雨天没拔网线，早上起来主机直接变砖点不亮了。",
-        "通电后风扇转一会儿就自己停，反复这样死活进不去画面。",
-        "前两天自己拆机清灰不小心手滑磕碰了一下，装回去就彻底点不亮了。",
-        "这台主机突然彻底失灵，通电异常、屏幕也完全没有反应。",
-    )
-
-    internal val looseContactPhrasings = listOf(
-        "昨天搬家路上颠簸了一下机箱，今天接上电开机就没反应了，零件应该没坏。",
-        "不小心踢到机箱一脚，屏幕瞬间黑掉，之后就再也点不亮了。",
-        "前两天自己打开机箱清灰，装回去之后就开不开机了，估计哪里没插紧。",
-        "快递寄过来的主机，拆箱一开机发现点不亮，八成是运输途中震松了。",
-        "挪了一下电脑桌之后开机就出故障了，之前一直用得好好的。",
-        "感觉机箱里面好像有什么松动了，突然就识别异常开不了机。",
-        "自己擦完灰合上盖子，结果通电进不去桌面，麻烦老板帮我重新紧一紧。",
-        "家里猫跳到机箱上撞了一下，之后开机就报错进不去了。",
-        "搬到新房间插上线开机就黑屏，但我看着零件都是新的应该没坏。",
-        "前天还好好的，把机箱搬地上放了一会再开机就出毛病了，帮查查连接。",
-    )
-
-    internal val pastePhrasings = listOf(
-        "开机不到十秒钟就啪一下自动断电黑屏了，每次都撑不过几秒。",
-        "刚按下开关风扇转一会就突然关机，机箱里感觉热得特别快。",
-        "这台电脑买了好几年从来没保养过，现在一开机几秒钟就自动关掉。",
-        "开机屏幕亮了一下，还没来得及操作就自己断电了，反复好几次都这样。",
-        "前阵子自己拆开里面折腾了一番又装回去，结果现在开机撑不过十秒就关机。",
-        "电脑一启动温度好像飙得特别快，几秒钟就保护性黑屏断电了。",
-        "开机能亮一下，但坚持不到十秒就突然熄火，麻烦帮我保养排查下。",
-        "不知道为啥现在一通电开机过几秒就灭，摸着里面热得特别快。",
-        "老主机放柜子里吃灰半年，今天拿出来开机撑不到十秒就自己关了。",
-        "每次开机刚看到画面就突然断电，歇一会再开还是撑不过几秒。",
-    )
-
-    internal val reinstallOsPhrasings = listOf(
-        "开机能亮屏但提示没有系统，麻烦帮我把系统重新装好能正常进桌面。",
-        "自己手滑把系统分区格掉了，现在开机进不去，求老板重装一下系统。",
-        "电脑中了恶意软件把系统彻底搞崩了，能通电但卡在启动界面。",
-        "里面好像是个空系统，开机进不去桌面，帮我装个系统吧。",
-        "系统更新到一半断电彻底起不来了，麻烦直接帮我重装好。",
-        "开机一直停在找不到引导系统的页面，硬件应该都没事，重装下就行。",
-        "这台电脑系统彻底坏了，进不去桌面，老板帮我重新灌个系统。",
-        "之前乱删系统文件导致开不了机，帮忙重装一套干净的系统。",
-        "开机提示缺少操作系统，麻烦处理一下让我能顺利进桌面。",
-        "电脑启动卡在系统加载前，应该是系统丢了，帮我重装一下。",
-    )
-
-    // 1. 内存扩容（自然口吻：不报原型号、不提系统规则括号）
-    internal fun upgradeRamPhrasings(gb: Int, origModel: String = ""): List<String> = listOf(
-        "平时开十几个网页加办公软件就卡顿，帮我照着原来差不多的规格加内存到 ${gb}GB 就行，不用换更贵的。",
-        "剪辑视频素材一多就提示内存不足，不用升级换代，帮我照原来的规格把内存扩到 ${gb}GB 就够用了。",
-        "打大型网游后台挂语音和浏览器就爆内存，直接按原机一样的规格加到 ${gb}GB 即可，多余的也用不上。",
-        "最近多开软件总觉得内存捉襟见肘，麻烦用和原来一样档次的条子把总内存扩到 ${gb}GB。",
-        "现在内存太小动不动就卡死，麻烦帮我照原机规格把内存补齐到 ${gb}GB，不用换更高级的。",
-        "做设计开大图特别吃内存，帮我按原来的档次加内存条扩到 ${gb}GB 就够用，别乱花钱升级。",
-        "电脑多开几个程序就转圈圈，麻烦用原机同档次的条子把总内存加到 ${gb}GB 就行。",
-        "想让机器多任务更顺滑些，帮我照原配规格把内存加到 ${gb}GB 就好，没必要换更高档的。",
-        "最近要跑虚拟机，原有内存不够用，请按原来一样的档次帮我加到 ${gb}GB。",
-        "平时办公和玩游戏内存总飙红，帮我按原机规格把总容量扩到 ${gb}GB 刚好够用就行。",
-    )
-
-    // 2. 硬盘扩容（自然口吻：不报原型号、不提系统规则括号）
-    internal fun upgradeStoragePhrasings(gb: Int, origModel: String = ""): List<String> {
-        val tb = gb / 1000
-        return listOf(
-            "硬盘空间全红了，新游戏更新包都下不了，帮我照原来差不多的规格再加盘扩到 ${tb}TB 就行，不用换更贵的。",
-            "平时拍的照片和视频太多存不下，不用换更高级的型号，按原来的规格补块盘把总空间扩到 ${tb}TB 就好。",
-            "电脑天天弹窗提示磁盘空间不足，麻烦按原机一样档次的盘把存储加到 ${tb}TB，多余容量也用不着。",
-            "装了三个大型游戏盘就满了，请照原机规格加块盘把总容量扩到 ${tb}TB，不用升级换代。",
-            "工作素材越攒越多，想按原来一样的档次加块硬盘把总空间扩到 ${tb}TB 就够了。",
-            "原来的硬盘容量不够存东西，帮我照原来的规格加到总共 ${tb}TB 就行，别换更贵的。",
-            "懒得老是删文件腾空间了，请帮我用原机同档次的硬盘把整机存储扩到 ${tb}TB。",
-            "最近要存不少项目资料，帮我按原来的档次加盘凑够 ${tb}TB 就安心了。",
-            "下载电影和游戏总提示空间不够，希望照原机规格加盘把总容量扩到 ${tb}TB，不用升档。",
-            "硬盘快塞爆了，老板帮忙按原来的规格补块盘扩到 ${tb}TB 就行，实用为主。",
-        )
-    }
-
-    // 3. 有限升级（自然口吻：适度升级、不提“1~3级”、不提原型号与范围、不提预算/结算规则）
-    internal fun limitedUpgradePhrasings(
-        partLabel: String,
-        origModel: String = "",
-        rangeText: String = "",
-        isMultiCap: Boolean = false,
-    ): List<String> {
-        val capNote = if (isMultiCap) "容量保持和现在一样就行，主要想把规格速度往上小提一点。" else ""
-        return listOf(
-            "感觉现在的${partLabel}有点跟不上节奏了，帮我稍微升级强一点点的，别弄太贵太顶配的，够我流畅用就行。$capNote",
-            "想给这台电脑的${partLabel}做个小幅升级，比原来强一截就好，预算有限，太高端的旗舰我扛不住。$capNote",
-            "最近玩新游戏和干活觉得${partLabel}偏弱，麻烦帮我换个稍微高一点档次的，别一步到位买太贵的。$capNote",
-            "手头攒了点小预算，想把${partLabel}适度提一提，比现在好点就行，别给我塞太夸张的高价货。$capNote",
-            "原来的${partLabel}稍微有点落伍了，老板帮我往高换个中规中矩的升级款，性价比高点，别太奢侈。$capNote",
-            "准备把电脑体验稍微提一提，${partLabel}帮我小升一波就好，明显比原来强就行，太顶配的没必要。$capNote",
-            "这台机器的${partLabel}有点拖后腿，麻烦帮我换强一点的，控制在适度升级就好，太贵的吃不消。$capNote",
-            "想合理升级下这台电脑，${partLabel}比原来更好用点就行，千万别给我配天价旗舰，钱包受不了。$capNote",
-            "旧${partLabel}干重活稍微吃力了，帮我换个稍微进阶一点的款式，别原地踏步，也别太破费。$capNote",
-            "平时用着觉得${partLabel}差点意思，老板帮我小幅升个档次就行，实用为主，不用追顶配。$capNote",
-        )
-    }
-
-    // Legacy wrappers kept for existing unit tests
-    internal fun upgradeGpuPhrasings(label: String, budgetCap: Int = 0): List<String> =
-        limitedUpgradePhrasings("显卡")
-
-    internal fun upgradeCpuPhrasings(label: String, budgetCap: Int = 0): List<String> =
-        limitedUpgradePhrasings("处理器")
-
-    internal fun flexibleReplacePhrasings(partLabel: String): List<String> =
-        limitedUpgradePhrasings(partLabel)
-
-    // 4. 无上限升级（自然口吻：不差钱/顶配也接受、不提“+1级”、不提原型号和结算规则）
-    internal fun unlimitedUpgradePhrasings(
-        partLabel: String,
-        origModel: String = "",
-        isMultiCap: Boolean = false,
-    ): List<String> {
-        val capNote = if (isMultiCap) "容量维持现在这么大就行，主要想换成更高规格更快的！" else ""
-        return listOf(
-            "老板我不差钱！这台电脑的${partLabel}用着不够爽了，帮我往高配升级，越猛越好，哪怕直接上旗舰顶配都没问题！$capNote",
-            "刚拿了年终奖，预算完全敞开花！把旧${partLabel}给我换成更强的狠货，随便你挑好的上！$capNote",
-            "这台机器的${partLabel}明显配不上我现在的需求了，帮我往更高档次换，不用替我省钱，强就完事了！$capNote",
-            "钱不是问题，我就图个痛快！旧${partLabel}帮我往高了升，店里最顶的那种我也照单全收！$capNote",
-            "刚谈成一笔大单心情好，电脑的${partLabel}帮我换个更强力的，别跟我客气，高配顶配尽管来！$capNote",
-            "平时剪大片加玩顶级大作，旧${partLabel}实在不够看，帮我直接往更高档次甚至天花板级别升级！$capNote",
-            "老板放开手脚配！把我的${partLabel}升级成更强的，预算完全不用操心，性能拉满我最开心！$capNote",
-            "家里拆迁款刚到账，这台电脑的${partLabel}帮我往高了换，档次越高我越满意，别怕贵！$capNote",
-            "我对价格不敏感，只在乎体验！${partLabel}帮我往高配升级，一定要比原来强，直接上硬货就行！$capNote",
-            "老板别替我心疼钱包，这台主机的${partLabel}帮我往高了升，追求极致性能，贵点完全无所谓！$capNote",
-            "想一步到位爽玩几年，旧${partLabel}帮我往更高档次换，不差钱，直接给我安排强力高配！$capNote",
-            "老${partLabel}用着太憋屈了，预算随便你发挥，帮我换个明显更强的，顶配硬货我也认！$capNote",
-        )
-    }
-
-    // 5. 有限降级（自然口吻：手头紧稍微降点、别太差；损坏时不泄露具体坏件，由玩家结合症状自查）
-    internal fun downgradeBoundedPhrasings(
-        partLabel: String,
-        isBroken: Boolean = false,
-        origModel: String = "",
-        rangeText: String = "",
-    ): List<String> = if (isBroken) {
-        listOf(
-            "这台电脑之前配得挺高，现在手头周转不开实在修不起原档次了，你查出坏掉的配件帮我稍微降点档次换个实惠点的，别降太狠太拉胯就行。",
-            "最近炒股亏麻了，原来高配的零件又出毛病了，帮我查出来往低稍微降一点换个实惠款，不过别太差影响正常用。",
-            "房东突然涨房租还要押一付三，坏掉的零件扛不住原档价了，麻烦查清后稍微降点配换上，日常能顺畅用就行。",
-            "刚交完驾校和演唱会门票彻底吃土了，你排查出坏件帮我稍微往低换个便宜点的，别太老太差就行。",
-            "欠了朋友一笔钱月底得还，坏掉的零件修不起原来那么高的档次了，帮我稍微降点配换上，够日常流畅用就行。",
-            "家里猫主子体检花了好几千，预算吃紧，查出坏件后帮我稍微往低换个实惠点的，千万别降得太拉胯。",
-            "前阵子冲动消费刷爆了卡，你测出坏的那个配件稍微往低换个档次顶上吧，别太掉档次就行。",
-            "结婚凑彩礼到处抠预算，这台机器坏掉的零件帮我稍微降一点档次换个实用的，别太差就行。",
-            "车蹭了别人保险杠赔了一笔，手头紧得很，坏件查出来帮我稍微降点配置换个实惠点的。",
-            "毕业找工作还没发工资，高配零件坏了修不起原档，查出来帮我稍微降一点换个实惠款就行。",
-        )
-    } else {
-        listOf(
-            "女朋友过生日看上一个限量包包，我手头周转不开，想把高配${partLabel}稍微降一点档次回点血，别降太狠太拉胯就行。",
-            "最近炒股亏麻了，想把原来的高配${partLabel}稍微降点配省点钱，不过别太便宜太拉胯就行。",
-            "房东突然涨房租还要押一付三，高配${partLabel}实在扛不住了，帮我稍微往低换个实惠点的，日常能顺畅用就行。",
-            "刚交完驾校和演唱会门票彻底吃土了，高配${partLabel}用着也浪费，帮我稍微降点档次换个实惠点的。",
-            "欠了朋友一笔钱月底得还，把这台机子的${partLabel}稍微往低换一下，别降太低影响体验就行。",
-            "家里猫主子做体检花了好几千，${partLabel}想稍微降点配换个实惠点的，别降太狠影响日常使用。",
-            "前阵子冲动消费刷爆了卡，高配${partLabel}稍微往低换一档顶上吧，别太低配就行。",
-            "结婚凑彩礼到处抠预算，这台机器的${partLabel}帮我稍微降一点档次吧，保持流畅好用就行。",
-            "车蹭了别人保险杠赔了一笔，手头紧得很，${partLabel}帮我稍微往低换个实惠点的，别太老太差就行。",
-            "毕业找工作还没发工资，高配${partLabel}用不着那么猛，稍微降点档次换个实惠款就行。",
-        )
-    }
-
-    // 6. 无下限降级（自然口吻：急着用钱/戒游戏，越便宜越入门都接受；损坏时不泄露具体坏件）
-    internal fun downgradeAnyPhrasings(
-        partLabel: String,
-        isBroken: Boolean = false,
-        origModel: String = "",
-    ): List<String> = if (isBroken) {
-        listOf(
-            "老板救急！打牌欠了一屁股债，这台高配电脑又坏了，你查出坏件随便往低换个便宜的就行，再入门我都接受！",
-            "炒币爆仓了实在没钱，原来高配的零件坏了换不起，你测出来随便换个便宜能用的就行，越省钱越好！",
-            "为了给对象凑纪念日礼物把积蓄花光了，电脑又趴窝了，查出坏的配件随便换个低配能亮机的就行！",
-            "急着交下季度房租，原来那些高配零件太奢侈了，坏掉的配件你查出来随便换个便宜的，哪怕最入门我都完全接受！",
-            "家里急用钱周转，你测出坏的那个零件直接往低配换吧，多便宜多入门都行，能正常开机就行！",
-            "电脑坏了我也早就不当游戏主播了，坏掉的零件随便给我换个便宜能用的就行，再低配我都无所谓！",
-            "创业失败回来躺平了，高配零件坏了不修原档了，查出来随便往低配换一个，档次多低都没关系。",
-            "刚还完花呗白条口袋比脸还干净，查出坏掉的配件直接随便换个便宜能用的就行！",
-            "手头实在吃紧，坏了的高配零件换不起同档，老板查出来帮我随便换个入门低配的，越便宜越好。",
-            "准备考研戒游戏了，电脑正好坏了，你排查完随便给我换个便宜低配的，最入门的我都乐意！",
-        )
-    } else {
-        listOf(
-            "老板救急！打牌欠了一屁股债急着变现，我机箱里这块高配${partLabel}帮我随便换个便宜的就行，再入门我都接受！",
-            "炒币爆仓了实在没钱，高配${partLabel}留不住了，老板往下随便帮我换个便宜能用的就行，越省钱越好！",
-            "为了给对象凑纪念日礼物把积蓄花光了，${partLabel}帮我换个便宜低配的吧，能正常亮机就行！",
-            "急着交下季度房租，高配${partLabel}对我来说太奢侈了，往下随便换个便宜的，哪怕最入门我也完全接受！",
-            "家里急用钱周转，把这台机子里的${partLabel}换个便宜的吧，多低配都行，能正常开机就行！",
-            "本来买高配${partLabel}想当游戏主播，结果播了一周只有两个观众……算了，帮我随便换个便宜能用的就行！",
-            "创业失败回来躺平了，高配${partLabel}完全不想再留了，帮我往低配随便换一个，档次多低都没关系。",
-            "刚还完花呗白条口袋比脸还干净，${partLabel}直接帮我换个便宜能用的就行，越省越好！",
-            "老婆查私房钱查得紧，高配${partLabel}留不住了，老板帮我往低配随便换一个，再便宜我都认。",
-            "准备考研戒游戏了，高配${partLabel}留在机箱里纯属诱惑我，麻烦随便换个入门便宜的，越低配我越省心！",
-        )
-    }
-
-    // Legacy kept for unit tests
-    internal fun downgradeSpecificPhrasings(partLabel: String, targetLabel: String): List<String> = listOf(
-        "手头实在紧张，打算把高配${partLabel}降级换成 ${targetLabel}，我查过了这款够我日常用，老板直接帮我换上吧！",
-        "为了给女朋友买礼物把预算砍了一大截，${partLabel}不用那么高的配置了，直接帮我换成 ${targetLabel} 就行。",
-        "最近还债压力太大，原来那块${partLabel}太贵用不起了，麻烦帮我降级更换成 ${targetLabel}。",
-        "平时就看看剧写写文档，高配${partLabel}纯属浪费，朋友推荐我降级换成 ${targetLabel}，照这个型号装就行。",
-        "炒股亏了不少想省点钱，老板帮我把${partLabel}换成指定型号 ${targetLabel} 吧，稳定能用就好。",
-        "房租水电涨得太猛了，高配${partLabel}坏了换不起原款，直接帮我降级装一块 ${targetLabel} 顶上就行。",
-        "家里孩子天天拿高配电脑打游戏，我干脆把${partLabel}降级换成 ${targetLabel}，够他上网课就行！",
-        "欠了发小一笔钱急着还，高配${partLabel}不留了，请老板帮我换成 ${targetLabel}，性能刚好够我办公。",
-        "买了演唱会内场票彻底月光，${partLabel}帮我降级成 ${targetLabel} 吧，指定这款就行。",
-        "刚毕业预算有限，高配${partLabel}坏了实在修不起同档，麻烦直接帮我换成 ${targetLabel}。",
-    )
-
-    // 7. 缺件故事（只讲为什么少了，不提电脑开机反映）+ 指定/随意补件后缀
-    internal fun missingPartStoryPhrasings(partLabel: String): List<String> = listOf(
-        "说出来你可能不信，我妈嫌客厅饭桌晃悠，趁我上班把机箱里的${partLabel}拆下去垫桌角了，麻烦帮我补装一个。",
-        "昨天回家发现机箱盖开着，里面的${partLabel}不翼而飞！一问才知道我姐拿它去垫书架顺便当镇纸了，求老板帮我重新配一个。",
-        "放假回宿舍一看傻眼了，合租室友退租搬家时把我机箱里的${partLabel}顺手拆走了，电话都拉黑了，麻烦帮我补齐。",
-        "家里熊孩子说学校要交科技手工作业，趁我午睡把我电脑里的${partLabel}拆走交差了，老师还夸他做得逼真……老板帮我补一个吧。",
-        "前任分手搬家时说要留个纪念，结果临走把我的${partLabel}拆走了，实在无语，求老板帮我补装一个。",
-        "家里那只橘猫趁我清灰跳上桌，把刚拆下来的${partLabel}一路扒拉进阳台鱼缸里泡汤了，麻烦帮我重新装一个。",
-        "前阵子借给发小“测试两天”，结果发小带着我的${partLabel}去外地出差失联了，没办法，帮我补配一个吧。",
-        "上周搬家打包太匆忙，装零件的纸箱底漏了，我的${partLabel}不知道掉哪段高架上了，麻烦老板帮我重新补齐。",
-        "我爸以为机箱里那个${partLabel}是多余的防潮板，随手拿去阳台压咸菜坛子了，现在彻底找不回来了，请帮我补装。",
-        "家里哈士奇趁我放桌上时把${partLabel}叼去窝里当磨牙棒啃得稀巴烂，老板帮我补装一个新的吧。",
-        "弟弟偷偷把我的${partLabel}拆下来拿去和同学换了一套奥特曼绝版卡片，我血压都上来了，赶紧帮我补一个。",
-        "上次把电脑放朋友工作室借用，拿回来拆开一看里面的${partLabel}竟然被人拆走了，麻烦帮我补上。",
-        "老婆大扫除时觉得桌上那块拆下来的${partLabel}像废铁，直接当废品卖给收破烂的换了两块钱，求老板重新给我配一个。",
-        "我表哥来家里做客，说帮我看看硬件，结果走的时候把${partLabel}塞包里带走说回去研究，老板先帮我补一个吧。",
-        "公司年会搬主机去现场布置，回来拆箱发现${partLabel}不知道被谁顺走了，急着用电脑，麻烦老板帮我补装。",
-        "邻居小孩来串门，趁我不注意打开机箱把${partLabel}拔走当变形金刚零件玩丢了，求老板帮我补配装好。",
-    )
-
-    internal fun missingPartBudgetSuffix(
-        refLabel: String,
-        refPrice: Int,
-        specified: Boolean,
-        slot: ComputerPart? = null,
-    ): String =
-        if (specified) {
-            "我之前装的是「$refLabel」，用着一直挺顺手，麻烦帮我照着原型号补装同款就行。"
-        } else {
-            when (slot) {
-                ComputerPart.PowerSupply -> "具体型号档次我都无所谓，只要带得动我这套配置，高配低配都行，老板帮我看着补装一个就行。"
-                ComputerPart.Cooler -> "具体型号档次我都无所谓，只要压得住这颗处理器不发烫，便宜贵的都行，老板帮我看着补一个就行。"
-                else -> "具体型号档次我都无所谓，高配低配我都接受，老板帮我随便补装一个能用的就行。"
-            }
-        }
-
-    // 8. 机箱换壳
-    internal fun changeCasePhrasings(style: CaseStyle): List<String> {
-        val styleName = caseStyleLabel(style)
-        return listOf(
-            "旧机箱看腻了，想换个${styleName}机箱摆桌面上看着舒服。",
-            "刚重新布置了书桌，想把整机挪到一个${styleName}机箱里。",
-            "原来机箱颜值实在太普通，麻烦帮我换成${styleName}那款。",
-            "喜欢${styleName}的质感，老板帮忙把这套配置搬进${styleName}机箱吧。",
-            "想给电脑换个新造型，机箱请帮我换成${styleName}风格的。",
-            "朋友推荐了${styleName}机箱，麻烦帮我更换一下外壳。",
-            "家里装修偏简约，旧箱子太违和了，想换个${styleName}机箱。",
-            "想做个机箱迁徙，把里面的配件全装到${styleName}机箱里就行。",
-            "旧机箱划痕太多不好看，帮我换成全新的${styleName}机箱吧。",
-            "看中了${styleName}机箱的外观，麻烦老板帮忙换壳装好。",
-        )
-    }
-
-    // 9. 3★ 盲检排障（不说原因的机器排查修复：自然人设，不提系统规则与固定检查费数字）
-    internal enum class BlindPersona(val titlePrefix: String, val scripts: List<String>) {
-        ParanoidDemon(
-            "盲检排障 · 神秘铁盒",
-            listOf(
-                "这种满是电线的铁盒子有时就像活过来一样，闪烁着神奇的光芒，有时还发出嗡嗡的声音，我认为它们是魔鬼，我用扫把打它，用脏水泼它，它终于安静了。老板居然给我你的联系方式，听说你是治愈魔鬼的医生，帮我查查里面到底哪里坏了，照原样治好它，检查的辛苦费少不了你的！",
-                "这个发光的方盒子每天半夜都在对我低语，里面的小风车转得像在念咒语！我往里面撒了点盐又拿拖鞋拍了三下，它总算闭嘴不动了。房东说不修好就扣押金，麻烦你自己全查一遍照原来修好，排查的费用我照给！",
-                "别信这台机器！它昨天突然自己亮起彩灯，还发出一阵热浪想把我烤熟，我果断狠狠敲了几下才镇住它。现在彻底装死了，既然你是机械驱魔师，自己查清坏了哪儿照原样修好就行，辛苦费肯定足足的！",
-                "我怀疑这台铁疙瘩里住着一只暴躁的小精灵，天天嗡嗡骂我，我拿鸡毛掸子捅了半天它彻底不动弹了。家里人非说我搞坏了好几个地方，你自己里外排查照原样修妥当就行，检查费我另算！",
-            ),
-        ),
-        ElderlyNovice(
-            "盲检排障 · 电子盲求助",
-            listOf(
-                "小伙子啊，我年纪大了实在不懂这些洋玩意儿，这是孙子放假留下的铁疙瘩，今儿怎么戳都没反应，我也说不清哪儿坏了，你费心帮大爷里外全排查一下，照原来的样子修好就行，检查的辛苦费我照给。",
-                "老板你好，我是彻底的电子盲，连啥叫显卡内存都分不清。这台电脑最近突然彻底罢工了，我也讲不明白症状，全拜托你逐个检测，按原来的配置修好就行，排查费肯定不会亏待你。",
-                "姑娘说电脑坏了让我抱来修，问我哪儿出了毛病我哪知道呀！你是行家，帮忙从头到尾全面排查一遍，哪里坏了照原样修妥当就行，劳务和检查费一并结给你。",
-                "我一辈子没碰过几次电脑，退休了想学着炒股，结果这机子折腾半天就是开不了。你别问我啥报错，麻烦老板自己检测把毛病全按原样修好就行，检查辛苦费照付。",
-            ),
-        ),
-        BusyExecutive(
-            "盲检排障 · 甩手掌柜",
-            listOf(
-                "我十分钟后要登机去上海谈个大项目，没空跟你解释这台电脑出了什么毛病。机器放你这了，哪里坏了自己查、照原样修好就行，检测的辛苦费少不了你的，修完直接通知我。",
-                "正在开跨国视频会，助理把这台罢工的主机送你店里了。别问我之前发生过什么！你全权负责排查所有毛病，保持原配置修妥当就行，检查费照给，完事发账单。",
-                "我每天日程排到半夜，实在没精力研究电脑到底哪儿出问题了。你把里面逐个测一遍，坏的地方按原样修好，排查的费用我额外付，弄利索了我让人来取。",
-                "时间就是金钱，我没工夫听一堆硬件术语。这台机器交给你了，自己全面排查把故障按原来的配置修好，检查的辛苦费另算，修好告诉我一声。",
-            ),
-        ),
-        ArrogantClient(
-            "盲检排障 · 苛刻甲方",
-            listOf(
-                "修电脑是你的专业不是我的，哪儿坏了你应该自己判断！我要是知道毛病在哪儿还花钱找你干嘛？机箱放这了，自己查清照原样修好，检查费我照付。",
-                "别问我电脑怎么坏的，花钱请专业人士不就是为了省心吗？自己拆开逐项排查，所有故障按原来的配置修完美就行，排查的辛苦费不会少你的。",
-                "我只看结果，不听过程。至于里面到底坏了哪几个地方，那是你的工作。自己检测、照原样修好，检查费照付，验收不过我可不买单。",
-                "笑话，去医院看病还得病人自己写诊断书吗？机器已经搬过来了，故障清单你自己查清楚，按原样修好就行，检查费一并给你结。",
-            ),
-        ),
-        BlameShifter(
-            "盲检排障 · 疑难杂症",
-            listOf(
-                "老板我发誓我啥也没干啊！就昨晚照着教程折腾了一下机箱，结果彻底开不了机了。里面到底坏了哪儿我一头雾水，请你全盘排查照原来的样子修好，检测的辛苦费另给！",
-                "这台电脑借给室友用了两天，拿回来就成这副鬼样子了，室友一口咬定他只用来写 PPT。里面到底烧了哪儿帮我彻彻底底排查，按原配置修妥当就行，检查费少不了你的！",
-                "公司淘汰下来的老工作站，之前被好几个实习生轮流拆着玩过，现在彻底趴窝了。实在搞不清有哪些暗病，请你全面排查照原样修好，排查辛苦费额外照付。",
-                "昨天搬家找了个不靠谱的搬家队，主机箱从楼梯滚下去两格，里面估计摔坏了好几个地方。我也说不清具体哪坏了，拜托全面排查按原样修好，检查费照给。",
-            ),
-        ),
-    }
-
-    internal val hardVagueDiagnosisPhrasings: List<String> =
-        BlindPersona.entries.flatMap { it.scripts }
-
-    // 10. 3★ 新机定制 · 指定总跑分 / 指定项跑分（不提“从0装机”、不提结算/单卡括号）
-    internal fun customBuildBenchmarkPhrasings(targetText: String, budgetCap: Int = 0): List<String> = listOf(
-        "我想新配一台电脑，品牌型号不限，只要实测能达到${targetText}，稳稳当当不降频就行。",
-        "打算重新配一台主力机，老板按你的经验来搭，我验机就看实测能不能跑到${targetText}。",
-        "麻烦帮我组装一台全新电脑，配件你自由搭配，只要跑分结果达到${targetText}就行。",
-        "新工作室缺一台干活的主机，麻烦配齐装好系统，硬指标就是实测${targetText}。",
-        "我不太懂具体硬件型号，老板直接帮我攒一台能跑出${targetText}的新电脑吧。",
-        "准备换台新电脑玩大作兼剪辑，配置你看着搭，实测能达到${targetText}我就满意收货。",
-        "想定制一台稳定好用的新主机，配件品牌随便选，只要最后实测${targetText}就行。",
-        "需要一台全新组装的台式机，性能要扎实，实测跑分满足${targetText}就过关。",
-        "老板帮我配一台新主机吧，装好系统测完能跑出${targetText}就直接收货。",
-        "朋友介绍来的，想新配一台性能过硬的电脑，只要最终实测达到${targetText}就行。",
-    )
-
-    // 11. 3★ 新机定制 · 自由搭配（不提“从0装机”、不提“全等级无限制”、不提结算）
-    internal val customBuildUnlimitedPhrasings = listOf(
-        "老板帮我新配一台能正常用的台式机吧，我对硬件一窍不通，高配低配你看着搭，稳稳开机能用就行。",
-        "我想配一台全新电脑，对配置高低实在没概念，便宜贵的你看着安排，装好系统能流畅开机就好。",
-        "刚搬新家想添置一台台式机，不挑品牌型号也不看跑分，老板按你店里顺手的配件帮我装一台就行。",
-        "给工作室新来同事配台电脑，档次高低无所谓，只要配齐装好系统、稳定能用就行。",
-        "最近手头宽裕，想新攒一台电脑放书房，具体型号和跑分都没硬要求，你自由发挥帮我配一台吧。",
-        "朋友推荐来你这配电脑，我就图个省心，硬件档次你随便挑，装好系统稳稳开机能用就行。",
-        "需要一台全新组装主机，品牌型号和档次统统不限，老板自由搭配装好系统交给我即可。",
-        "平时办公娱乐啥都沾一点，干脆全权交给老板帮我新配一台主机，什么档次我都接受。",
-        "想新买一台组装台式机，实在懒得研究参数表了，从入门到旗舰你看着配就行，能稳稳用就行。",
-        "帮我组装一台完整的新电脑吧，对硬件等级没任何限制，装好系统验机正常我就直接提走。",
-    )
-
-    // 12. 3★ 新机定制 · 最高配（可提及具体品牌型号参数，不提“从0装机”与结算规则）
-    internal val customBuildMaxSpecPhrasings = listOf(
-        "老板给我配一台全店最顶的旗舰主机！分形工艺 North 机箱、华硕 Z890 主板、英特尔 U9 285K、九州 360 水冷、英伟达 RTX 5090、海韵 2200W 白金电源、金士顿 DDR5-7200 内存、三星 990 PRO 4T 固态，全部拉满！",
-        "预算彻底无上限！我要一台每一项都拉满的顶配机皇，U9 285K 配 RTX 5090、华硕 Z890、海韵 2200W、九州 LT720 360 水冷、分形工艺 North 黑箱、金士顿 DDR5-7200 和三星 990 PRO 4T，一样都不能降！",
-        "刚中了大奖想圆梦一台天花板级电脑！机箱要分形工艺 North、主板华硕 Z890、CPU 要 U9 285K、显卡上 RTX 5090、电源海韵 2200W、水冷九州 360、内存金士顿 7200、硬盘三星 990 PRO 4T，全给我顶满！",
-        "帮我打造一台全顶级旗舰整机，全部都要店里最顶的那一套：分形工艺 North、ROG Z890 HERO、英特尔 U9 285K、RTX 5090 32G、九州 320W 水冷 360、海韵 2200W 白金、金士顿 DDR5-7200 和三星 990 PRO 4T！",
-        "我是硬核硬件发烧友，别给我省钱！新配一台机子，全套都要你店里最顶尖的型号：U9 285K、RTX 5090、华硕 Z890、360 水冷、2200W 白金电源、DDR5-7200 内存、三星 4T 固态再装进分形工艺 North 机箱里！",
-        "新工作室要做门面展示机，要求配一台全套最高规格的旗舰主机，从分形工艺 North 机箱到 Z890、U9 285K、RTX 5090、360 水冷、2200W 电源、DDR5-7200 内存和三星 4T 固态全部要最顶的！",
-        "老板把你店里最强最顶的配件全给我攒成一台梦中情机吧！机箱分形工艺 North、主板 Z890、处理器 U9 285K、显卡 RTX 5090、水冷 LT720、电源海韵 2200W、金士顿 DDR5-7200 内存和三星 990 PRO 4T 固态，少一件顶配都不行！",
-        "十年磨一剑，这次就要一步到位全顶配！帮我装一台新主机，全部选用店里最高规格：分形工艺 North、华硕 Z890、英特尔 U9 285K、九州 360 水冷、英伟达 RTX 5090、海韵 2200W、金士顿 7200 内存、三星 4T 固态！",
-        "帮我配一台全维度无短板的终极最高配电脑，机箱主板 CPU 散热显卡电源内存固态统统都要店里最顶的那款，绝不降配！",
-        "不差钱只求最顶！给我攒一台天花板级旗舰主机，分形工艺 North + 华硕 Z890 + U9 285K + 九州 360 水冷 + RTX 5090 + 海韵 2200W + 金士顿 DDR5-7200 + 三星 990 PRO 4T，装好系统直接提货！",
-    )
-
-    // Legacy phrasing functions retained for test compatibility
-    internal fun upgradeBenchmarkPhrasings(targetText: String, budgetCap: Int = 0): List<String> =
-        customBuildBenchmarkPhrasings(targetText, budgetCap)
-
-    internal val justBootBuildPhrasings: List<String> = customBuildUnlimitedPhrasings
-
-    private fun caseStyleLabel(style: CaseStyle): String = when (style) {
-        CaseStyle.White -> "纯白"
-        CaseStyle.North -> "胡桃木炭黑"
-        CaseStyle.Blue -> "海蓝网孔"
-        CaseStyle.Gold -> "黑金"
-        CaseStyle.Gray -> "深灰简约"
-    }
-
-    private val sameTierRepairClosings = listOf(
-        "麻烦老板帮我查出毛病照原来的配置修好就行，不用花冤枉钱升级。",
-        "帮我检测一下哪里坏了，按原样修好或者换个同档次的就行，别改动其他配置。",
-        "老板你查查看是什么问题，照原来差不多的档次修妥当能正常用就好，不用往上折腾。",
-        "麻烦排查一下修好吧，平时用着挺顺手，照原来的规格修好就行，不用换别的档次。",
-        "帮忙测一下到底哪儿出状况了，照原来的样子修好或者换同款装回去就行。",
-    )
-
-    private fun symptomForBrokenSlot(slot: ComputerPart, rng: Random): String = when (slot) {
-        in ComputerPart.graphicsSlots -> lowDurabilityGpuPhrasings[rng.nextInt(lowDurabilityGpuPhrasings.size)]
-        in ComputerPart.memorySlots -> lowDurabilityRamPhrasings[rng.nextInt(lowDurabilityRamPhrasings.size)]
-        in ComputerPart.diskSlots, ComputerPart.HardDrive -> lowDurabilityDrivePhrasings[rng.nextInt(lowDurabilityDrivePhrasings.size)]
-        ComputerPart.Processor -> lowDurabilityCpuPhrasings[rng.nextInt(lowDurabilityCpuPhrasings.size)]
-        ComputerPart.PowerSupply -> lowDurabilityPsuPhrasings[rng.nextInt(lowDurabilityPsuPhrasings.size)]
-        ComputerPart.Cooler -> lowDurabilityCoolerPhrasings[rng.nextInt(lowDurabilityCoolerPhrasings.size)]
-        ComputerPart.Motherboard -> lowDurabilityBoardPhrasings[rng.nextInt(lowDurabilityBoardPhrasings.size)]
-        else -> lowDurabilityGpuPhrasings[rng.nextInt(lowDurabilityGpuPhrasings.size)]
-    }
-
-    private fun brokenTitleFor(slot: ComputerPart): String = when (slot) {
-        in ComputerPart.graphicsSlots -> "开机黑屏无画面"
-        in ComputerPart.memorySlots -> "开机无反应检修"
-        in ComputerPart.diskSlots, ComputerPart.HardDrive -> "无法进入系统检修"
-        ComputerPart.Processor -> "主机自检异常"
-        ComputerPart.PowerSupply -> "主机不通电检修"
-        ComputerPart.Cooler -> "开机秒断电检修"
-        ComputerPart.Motherboard -> "主机无法开机检修"
-        else -> "主机故障检修"
-    }
-
-    private fun brokenPhrasingFor(slot: ComputerPart, origProd: Product?, rng: Random): String =
-        symptomForBrokenSlot(slot, rng) + sameTierRepairClosings[rng.nextInt(sameTierRepairClosings.size)]
+    // 客户称谓、人设、症状标题与全套话术库已拆至独立纯文案文件 OrderPhrasings.kt。
 
     /**
      * Generates 12 orders: 5 Easy (1★), 5 Medium (2★), 2 Hard (3★).
@@ -2471,8 +1927,8 @@ internal object OrderGenerator {
                     lockedCategories += catKey
                     if (catKey == "disk") lockedCategories += "os"
                     reqs += OrderRequirement.FixLowDurability(slot)
-                    clauses += brokenPhrasingFor(slot, origProd, rng)
-                    return brokenTitleFor(slot)
+                    clauses += OrderPhrasings.brokenPhrasingFor(slot, origProd, rng)
+                    return OrderPhrasings.brokenTitleFor(slot)
                 }
                 "downgrade_bounded", "downgrade_any" -> {
                     val isBounded = chosenType == "downgrade_bounded"
@@ -2514,16 +1970,16 @@ internal object OrderGenerator {
                     lockedCategories += catKey
                     if (catKey == "disk") lockedCategories += "os"
                     val maxT = (origIdx - 1).coerceAtLeast(0)
-                    val symptomPrefix = if (isBroken) symptomForBrokenSlot(slot, rng) else ""
+                    val symptomPrefix = if (isBroken) OrderPhrasings.symptomForBrokenSlot(slot, rng) else ""
                     return if (isBounded) {
                         val minT = (origIdx - 3).coerceAtLeast(0)
                         reqs += OrderRequirement.DowngradePart(slot, origIdx, minT, maxT)
-                        clauses += symptomPrefix + downgradeBoundedPhrasings(slot.label, isBroken)
+                        clauses += symptomPrefix + OrderPhrasings.downgradeBoundedPhrasings(slot.label, isBroken)
                             .let { it[rng.nextInt(it.size)] }
                         if (isBroken) "故障件降配更换" else "配置小幅降级 · ${slot.label}"
                     } else {
                         reqs += OrderRequirement.DowngradePart(slot, origIdx, 0, maxT)
-                        clauses += symptomPrefix + downgradeAnyPhrasings(slot.label, isBroken)
+                        clauses += symptomPrefix + OrderPhrasings.downgradeAnyPhrasings(slot.label, isBroken)
                             .let { it[rng.nextInt(it.size)] }
                         if (isBroken) "故障件换便宜件" else "配件降配回血 · ${slot.label}"
                     }
@@ -2573,7 +2029,7 @@ internal object OrderGenerator {
                     if (catKey == "disk") lockedCategories += "os"
                     val isMulti = catKey == "ram" || catKey == "disk"
                     reqs += OrderRequirement.LimitedUpgrade(slot, origIdx, maxTierOffset = 3)
-                    clauses += limitedUpgradePhrasings(slot.label, isMultiCap = isMulti)
+                    clauses += OrderPhrasings.limitedUpgradePhrasings(slot.label, isMultiCap = isMulti)
                         .let { it[rng.nextInt(it.size)] }
                     return "适度升级 · ${slot.label}"
                 }
@@ -2622,7 +2078,7 @@ internal object OrderGenerator {
                     if (catKey == "disk") lockedCategories += "os"
                     val isMulti = catKey == "ram" || catKey == "disk"
                     reqs += OrderRequirement.UnlimitedUpgrade(slot, origIdx)
-                    clauses += unlimitedUpgradePhrasings(slot.label, isMultiCap = isMulti)
+                    clauses += OrderPhrasings.unlimitedUpgradePhrasings(slot.label, isMultiCap = isMulti)
                         .let { it[rng.nextInt(it.size)] }
                     return "高配升级 · ${slot.label}"
                 }
@@ -2642,7 +2098,7 @@ internal object OrderGenerator {
                     val targetGb = stickGb * targetCount
                     lockedCategories += "ram"
                     reqs += OrderRequirement.UpgradeRam(targetGb, requiredTier = origIdx)
-                    clauses += upgradeRamPhrasings(targetGb).let { it[rng.nextInt(it.size)] }
+                    clauses += OrderPhrasings.upgradeRamPhrasings(targetGb).let { it[rng.nextInt(it.size)] }
                     return "内存扩容至 ${targetGb}GB"
                 }
                 "expand_storage" -> {
@@ -2655,7 +2111,7 @@ internal object OrderGenerator {
                     val targetGb = origProd.spec.capacityGb * 2 // 1T->2T, 2T->4T, 4T->8T
                     lockedCategories += "disk"
                     reqs += OrderRequirement.UpgradeStorage(targetGb, requiredTier = origIdx)
-                    clauses += upgradeStoragePhrasings(targetGb).let { it[rng.nextInt(it.size)] }
+                    clauses += OrderPhrasings.upgradeStoragePhrasings(targetGb).let { it[rng.nextInt(it.size)] }
                     return "硬盘扩容至 ${targetGb / 1000}TB"
                 }
                 "missing_specified", "missing_free" -> {
@@ -2685,9 +2141,9 @@ internal object OrderGenerator {
                         OrderRequirement.ReplaceMissingPart(slot, 0, "")
                     }
                     reqs += req
-                    val story = missingPartStoryPhrasings(slot.label).let { it[rng.nextInt(it.size)] }
+                    val story = OrderPhrasings.missingPartStoryPhrasings(slot.label).let { it[rng.nextInt(it.size)] }
                     val humanModel = refProd.shopDescription.replace('-', ' ')
-                    clauses += story + missingPartBudgetSuffix(humanModel, refProd.price, isSpecified, slot)
+                    clauses += story + OrderPhrasings.missingPartBudgetSuffix(humanModel, refProd.price, isSpecified, slot)
                     return if (isSpecified) "原款补件 · ${slot.label}" else "缺件补装 · ${slot.label}"
                 }
                 else -> { // basic_maintenance
@@ -2710,14 +2166,14 @@ internal object OrderGenerator {
                             builder.setLoose(looseSlot)
                             lockedCategories += "loose"
                             reqs += OrderRequirement.FixLooseContact(looseSlot)
-                            clauses += looseContactPhrasings[rng.nextInt(looseContactPhrasings.size)]
+                            clauses += OrderPhrasings.looseContactPhrasings[rng.nextInt(OrderPhrasings.looseContactPhrasings.size)]
                             return "开机无响应检修"
                         }
                         "paste" -> {
                             builder.clearCpuPaste()
                             lockedCategories += "paste"
                             reqs += OrderRequirement.ApplyThermalPaste
-                            clauses += pastePhrasings[rng.nextInt(pastePhrasings.size)]
+                            clauses += OrderPhrasings.pastePhrasings[rng.nextInt(OrderPhrasings.pastePhrasings.size)]
                             return "开机秒断电检修"
                         }
                         "reinstall" -> {
@@ -2725,7 +2181,7 @@ internal object OrderGenerator {
                             lockedCategories += "os"
                             lockedCategories += "disk"
                             reqs += OrderRequirement.ReinstallSystem
-                            clauses += reinstallOsPhrasings[rng.nextInt(reinstallOsPhrasings.size)]
+                            clauses += OrderPhrasings.reinstallOsPhrasings[rng.nextInt(OrderPhrasings.reinstallOsPhrasings.size)]
                             return "无法进入系统修复"
                         }
                         "power" -> {
@@ -2739,7 +2195,7 @@ internal object OrderGenerator {
                             builder.setPart(ComputerPart.PowerSupply, Product.Psu500Bronze)
                             lockedCategories += setOf("psu", "cpu", "gpu")
                             reqs += OrderRequirement.FixPowerShortage
-                            clauses += powerShortagePhrasings[rng.nextInt(powerShortagePhrasings.size)]
+                            clauses += OrderPhrasings.powerShortagePhrasings[rng.nextInt(OrderPhrasings.powerShortagePhrasings.size)]
                             return "性能发挥异常排查"
                         }
                         "cooling" -> {
@@ -2750,15 +2206,15 @@ internal object OrderGenerator {
                             builder.ensureAdequatePowerFor(extraCpu = cpu)
                             lockedCategories += setOf("cooler", "cpu")
                             reqs += OrderRequirement.FixCoolingShortage
-                            clauses += coolingShortagePhrasings[rng.nextInt(coolingShortagePhrasings.size)]
+                            clauses += OrderPhrasings.coolingShortagePhrasings[rng.nextInt(OrderPhrasings.coolingShortagePhrasings.size)]
                             return "满载发烫掉速排查"
                         }
                         else -> {
                             val targetStyle = CaseStyle.entries.filterNot { it == builder.caseStyle }.let { it[rng.nextInt(it.size)] }
                             lockedCategories += "case"
                             reqs += OrderRequirement.ChangeCase(targetStyle)
-                            clauses += changeCasePhrasings(targetStyle).let { it[rng.nextInt(it.size)] }
-                            return "机箱换壳 · ${caseStyleLabel(targetStyle)}"
+                            clauses += OrderPhrasings.changeCasePhrasings(targetStyle).let { it[rng.nextInt(it.size)] }
+                            return "机箱换壳 · ${OrderPhrasings.caseStyleLabel(targetStyle)}"
                         }
                     }
                 }
@@ -2776,7 +2232,7 @@ internal object OrderGenerator {
         rng: Random,
         usedCustomers: MutableSet<String>,
     ): WorkshopOrder {
-        val customer = pickCustomer(rng, usedCustomers)
+        val customer = OrderPhrasings.pickCustomer(rng, usedCustomers)
         val band = if (rng.nextInt(100) < 60) BuildBand.Entry else BuildBand.Mid
         val builder = BuildComposer.diverseBuild(id, rng, band)
         val reqs = mutableListOf<OrderRequirement>()
@@ -2785,7 +2241,7 @@ internal object OrderGenerator {
         val title = addStandardProblem(session, builder, rng, locked, reqs, clauses) ?: run {
             builder.clearCpuPaste()
             reqs += OrderRequirement.ApplyThermalPaste
-            clauses += pastePhrasings[rng.nextInt(pastePhrasings.size)]
+            clauses += OrderPhrasings.pastePhrasings[rng.nextInt(OrderPhrasings.pastePhrasings.size)]
             "开机秒断电检修"
         }
         val (stored, snap) = builder.buildWithSnapshot()
@@ -2811,7 +2267,7 @@ internal object OrderGenerator {
         rng: Random,
         usedCustomers: MutableSet<String>,
     ): WorkshopOrder {
-        val customer = pickCustomer(rng, usedCustomers)
+        val customer = OrderPhrasings.pickCustomer(rng, usedCustomers)
         val band = if (rng.nextInt(100) < 65) BuildBand.Mid else BuildBand.High
         val builder = BuildComposer.diverseBuild(id, rng, band)
         val reqs = mutableListOf<OrderRequirement>()
@@ -2825,7 +2281,7 @@ internal object OrderGenerator {
         if (reqs.isEmpty()) {
             builder.clearCpuPaste()
             reqs += OrderRequirement.ApplyThermalPaste
-            clauses += pastePhrasings[rng.nextInt(pastePhrasings.size)]
+            clauses += OrderPhrasings.pastePhrasings[rng.nextInt(OrderPhrasings.pastePhrasings.size)]
         }
         val title = if (titles.size >= 2) "综合委托 · ${titles.size} 项需求" else titles.firstOrNull() ?: "综合检修与升级"
         val (stored, snap) = builder.buildWithSnapshot()
@@ -2856,7 +2312,7 @@ internal object OrderGenerator {
         rng: Random,
         usedCustomers: MutableSet<String>,
     ): WorkshopOrder {
-        val customer = pickCustomer(rng, usedCustomers)
+        val customer = OrderPhrasings.pickCustomer(rng, usedCustomers)
         val modes = buildList {
             add("blind_diagnosis")
             if (session.hasSystemUsb) {
@@ -2879,7 +2335,7 @@ internal object OrderGenerator {
         val scores = listOf(14_500, 18_500, 23_000)
         val minScore = scores[rng.nextInt(scores.size)]
         val targetText = "整机综合跑分 ≥ $minScore"
-        val desc = customBuildBenchmarkPhrasings(targetText, budgetCap = 0).let { it[rng.nextInt(it.size)] }
+        val desc = OrderPhrasings.customBuildBenchmarkPhrasings(targetText, budgetCap = 0).let { it[rng.nextInt(it.size)] }
         return WorkshopOrder(
             id = id,
             difficulty = OrderDifficulty.Hard,
@@ -2902,7 +2358,7 @@ internal object OrderGenerator {
             else -> BenchmarkMetric.Storage to listOf(5_000, 6_500)[rng.nextInt(2)]
         }
         val targetText = "${metric.label} ≥ $minScore"
-        val desc = customBuildBenchmarkPhrasings(targetText, budgetCap = 0).let { it[rng.nextInt(it.size)] }
+        val desc = OrderPhrasings.customBuildBenchmarkPhrasings(targetText, budgetCap = 0).let { it[rng.nextInt(it.size)] }
         return WorkshopOrder(
             id = id,
             difficulty = OrderDifficulty.Hard,
@@ -2918,7 +2374,7 @@ internal object OrderGenerator {
     }
 
     private fun generateHardUnlimitedCustomBuild(id: Int, customer: String, rng: Random): WorkshopOrder {
-        val desc = customBuildUnlimitedPhrasings[rng.nextInt(customBuildUnlimitedPhrasings.size)]
+        val desc = OrderPhrasings.customBuildUnlimitedPhrasings[rng.nextInt(OrderPhrasings.customBuildUnlimitedPhrasings.size)]
         return WorkshopOrder(
             id = id,
             difficulty = OrderDifficulty.Hard,
@@ -2934,7 +2390,7 @@ internal object OrderGenerator {
     }
 
     private fun generateHardMaxSpecCustomBuild(id: Int, customer: String, rng: Random): WorkshopOrder {
-        val desc = customBuildMaxSpecPhrasings[rng.nextInt(customBuildMaxSpecPhrasings.size)]
+        val desc = OrderPhrasings.customBuildMaxSpecPhrasings[rng.nextInt(OrderPhrasings.customBuildMaxSpecPhrasings.size)]
         return WorkshopOrder(
             id = id,
             difficulty = OrderDifficulty.Hard,
@@ -2974,7 +2430,7 @@ internal object OrderGenerator {
         }
 
         val (stored, snap) = builder.buildWithSnapshot()
-        val persona = BlindPersona.entries[rng.nextInt(BlindPersona.entries.size)]
+        val persona = OrderPhrasings.BlindPersona.entries[rng.nextInt(OrderPhrasings.BlindPersona.entries.size)]
         val desc = persona.scripts[rng.nextInt(persona.scripts.size)]
         return WorkshopOrder(
             id = id,

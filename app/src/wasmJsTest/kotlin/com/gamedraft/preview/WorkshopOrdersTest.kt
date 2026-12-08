@@ -12,32 +12,32 @@ class WorkshopOrdersTest {
     @Test
     fun allPhrasingBanksHaveAtLeastTenDistinctVariations() {
         val banks = listOf(
-            OrderGenerator.powerShortagePhrasings,
-            OrderGenerator.coolingShortagePhrasings,
-            OrderGenerator.lowDurabilityGpuPhrasings,
-            OrderGenerator.lowDurabilityRamPhrasings,
-            OrderGenerator.lowDurabilityDrivePhrasings,
-            OrderGenerator.lowDurabilityCpuPhrasings,
-            OrderGenerator.lowDurabilityPsuPhrasings,
-            OrderGenerator.lowDurabilityCoolerPhrasings,
-            OrderGenerator.lowDurabilityBoardPhrasings,
-            OrderGenerator.looseContactPhrasings,
-            OrderGenerator.pastePhrasings,
-            OrderGenerator.reinstallOsPhrasings,
-            OrderGenerator.upgradeRamPhrasings(32, "内存-三星-DDR4-8G-2666"),
-            OrderGenerator.upgradeStoragePhrasings(2000, "硬盘-西数-NVMe-1T"),
-            OrderGenerator.limitedUpgradePhrasings("显卡", "蓝宝石-RX6600-8G", "微星-RTX3060-12G ~ 微星-RTX4060-8G"),
-            OrderGenerator.unlimitedUpgradePhrasings("显卡", "蓝宝石-RX6600-8G"),
-            OrderGenerator.downgradeBoundedPhrasings("显卡", false, "英伟达-RTX5080-16G", "蓝宝石-RX7800XT-16G ~ AMD-RX9070XT-16G"),
-            OrderGenerator.downgradeBoundedPhrasings("显卡", true, "英伟达-RTX5080-16G", "蓝宝石-RX7800XT-16G ~ AMD-RX9070XT-16G"),
-            OrderGenerator.downgradeAnyPhrasings("显卡", false, "英伟达-RTX5080-16G"),
-            OrderGenerator.downgradeAnyPhrasings("显卡", true, "英伟达-RTX5080-16G"),
-            OrderGenerator.missingPartStoryPhrasings("显卡"),
-            OrderGenerator.changeCasePhrasings(CaseStyle.White),
-            OrderGenerator.hardVagueDiagnosisPhrasings,
-            OrderGenerator.customBuildBenchmarkPhrasings("整机综合跑分 ≥ 14500", 0),
-            OrderGenerator.customBuildUnlimitedPhrasings,
-            OrderGenerator.customBuildMaxSpecPhrasings,
+            OrderPhrasings.powerShortagePhrasings,
+            OrderPhrasings.coolingShortagePhrasings,
+            OrderPhrasings.lowDurabilityGpuPhrasings,
+            OrderPhrasings.lowDurabilityRamPhrasings,
+            OrderPhrasings.lowDurabilityDrivePhrasings,
+            OrderPhrasings.lowDurabilityCpuPhrasings,
+            OrderPhrasings.lowDurabilityPsuPhrasings,
+            OrderPhrasings.lowDurabilityCoolerPhrasings,
+            OrderPhrasings.lowDurabilityBoardPhrasings,
+            OrderPhrasings.looseContactPhrasings,
+            OrderPhrasings.pastePhrasings,
+            OrderPhrasings.reinstallOsPhrasings,
+            OrderPhrasings.upgradeRamPhrasings(32, "内存-三星-DDR4-8G-2666"),
+            OrderPhrasings.upgradeStoragePhrasings(2000, "硬盘-西数-NVMe-1T"),
+            OrderPhrasings.limitedUpgradePhrasings("显卡", "蓝宝石-RX6600-8G", "微星-RTX3060-12G ~ 微星-RTX4060-8G"),
+            OrderPhrasings.unlimitedUpgradePhrasings("显卡", "蓝宝石-RX6600-8G"),
+            OrderPhrasings.downgradeBoundedPhrasings("显卡", false, "英伟达-RTX5080-16G", "蓝宝石-RX7800XT-16G ~ AMD-RX9070XT-16G"),
+            OrderPhrasings.downgradeBoundedPhrasings("显卡", true, "英伟达-RTX5080-16G", "蓝宝石-RX7800XT-16G ~ AMD-RX9070XT-16G"),
+            OrderPhrasings.downgradeAnyPhrasings("显卡", false, "英伟达-RTX5080-16G"),
+            OrderPhrasings.downgradeAnyPhrasings("显卡", true, "英伟达-RTX5080-16G"),
+            OrderPhrasings.missingPartStoryPhrasings("显卡"),
+            OrderPhrasings.changeCasePhrasings(CaseStyle.White),
+            OrderPhrasings.hardVagueDiagnosisPhrasings,
+            OrderPhrasings.customBuildBenchmarkPhrasings("整机综合跑分 ≥ 14500", 0),
+            OrderPhrasings.customBuildUnlimitedPhrasings,
+            OrderPhrasings.customBuildMaxSpecPhrasings,
         )
         for (bank in banks) {
             assertTrue(bank.distinct().size >= 10, "Expected >= 10 distinct phrasings, got ${bank.distinct().size}")
@@ -48,7 +48,7 @@ class WorkshopOrdersTest {
                 assertFalse("不结算" in line || "按实价" in line || "按实际" in line || "¥" in line, "Must not sound like billing rulebook: $line")
             }
         }
-        for (line in OrderGenerator.limitedUpgradePhrasings("显卡")) {
+        for (line in OrderPhrasings.limitedUpgradePhrasings("显卡")) {
             assertFalse("预算不封顶" in line || "顶配随便" in line || "照单全收" in line, "Limited upgrade must not mislead: $line")
         }
     }
@@ -658,7 +658,7 @@ class WorkshopOrdersTest {
         assertTrue(evalSame.passed, evalSame.feedback)
         val sameInvoice = assertNotNull(evalSame.invoice)
         assertEquals((Product.Rtx4070Super.price * 1.2).roundToInt() + 200, sameInvoice.totalAmount)
-        assertTrue(OrderGenerator.flexibleReplacePhrasings("显卡").none { "二手" in it })
+        assertTrue(OrderPhrasings.flexibleReplacePhrasings("显卡").none { "二手" in it })
 
         // 4. Installing RTX 5090 (tier 11 > 5 + 3 = 8) is REJECTED
         val with5090 = accepted.updateBench(0) {
@@ -852,9 +852,9 @@ class WorkshopOrdersTest {
     @Test
     fun downgradePartAndJustBootOrdersValidateBillAndDigestLowEndParts() {
         // Verify no "二手" wording in downgrade phrasings
-        assertTrue(OrderGenerator.downgradeBoundedPhrasings("显卡").none { "二手" in it })
-        assertTrue(OrderGenerator.downgradeAnyPhrasings("显卡").none { "二手" in it })
-        assertTrue(OrderGenerator.downgradeSpecificPhrasings("显卡", "RTX 4060").none { "二手" in it })
+        assertTrue(OrderPhrasings.downgradeBoundedPhrasings("显卡").none { "二手" in it })
+        assertTrue(OrderPhrasings.downgradeAnyPhrasings("显卡").none { "二手" in it })
+        assertTrue(OrderPhrasings.downgradeSpecificPhrasings("显卡", "RTX 4060").none { "二手" in it })
 
         // Verify encode/decode roundtrip for all new & legacy requirements
         val dg = OrderRequirement.DowngradePart(ComputerPart.GraphicsCard, 7, 4, 6, "")

@@ -1,6 +1,6 @@
 # PCWorkshop 任务系统、全量配件与结算规格总表
 
-> **维护约定**：本文档保存于 `docs/TASK_SYSTEM.md`，与游戏源码（`WorkshopOrders.kt` / `WorkshopShop.kt` / `WorkbenchArtwork.kt` / `HardwareBenchmark.kt`）保持 1:1 同步。**今后只要修改或新增任务、配件、话术或结算规则，必须同步更新本文档并推送 GitHub。**
+> **维护约定**：本文档保存于 `docs/TASK_SYSTEM.md`，与游戏源码（`WorkshopOrders.kt` / `OrderPhrasings.kt` / `WorkshopShop.kt` / `WorkbenchArtwork.kt` / `HardwareBenchmark.kt`）保持 1:1 同步。**今后只要修改或新增任务、配件、话术或结算规则，必须同步更新本文档并推送 GitHub。**
 
 ---
 
