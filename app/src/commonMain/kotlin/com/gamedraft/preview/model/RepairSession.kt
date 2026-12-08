@@ -118,6 +118,9 @@ internal data class RepairSession(
     val freeRefreshAvailable: Boolean = false,
     val giveawayAvailable: Boolean = false,
     val listedComputers: List<SelfOperatedListing> = emptyList(),
+    val secondhandMarket: List<SecondhandListing> = emptyList(),
+    val secondhandSeed: Int = 1,
+    val secondhandInitialized: Boolean = false,
     val activeOrders: List<WorkshopOrder> = emptyList(),
     val availableOrders: List<WorkshopOrder> = emptyList(),
     val completedOrders: Int = 0,
@@ -235,17 +238,9 @@ internal data class RepairSession(
         )
     }
 
-    fun recycleInventoryItem(id: Int): RepairSession {
-        val item = inventory.firstOrNull { it.id == id } ?: return this
-        val value = item.recyclePrice() ?: return this
-        return copy(balance = balance + value, inventory = inventory.filterNot { it.id == id })
-    }
+    fun recycleInventoryItem(id: Int): RepairSession = sellInventoryToSecondhand(id)
 
-    fun recycleWarehouseItem(id: Int): RepairSession {
-        val item = warehouse.firstOrNull { it.id == id } ?: return this
-        val value = item.recyclePrice() ?: return this
-        return copy(balance = balance + value, warehouse = warehouse.filterNot { it.id == id })
-    }
+    fun recycleWarehouseItem(id: Int): RepairSession = sellWarehouseToSecondhand(id)
 
     val supplyDiscountPercent: Int
         get() = SupplyChannelTier.forLevel(supplyChannelLevel).discountPercent
@@ -701,11 +696,17 @@ internal data class RepairSession(
         add("GiveawayAvailable=$giveawayAvailable")
         add("CompletedOrders=$completedOrders")
         add("NextOrderSeed=$nextOrderSeed")
+        add("SecondhandSeed=$secondhandSeed")
+        add("SecondhandInit=$secondhandInitialized")
         for (order in activeOrders) {
             addAll(order.encode("OrderSlot|${order.id}"))
         }
         for (listing in listedComputers) {
+            if (listing.unsoldChecks > 0) add("Listed|${listing.id}|UnsoldChecks=${listing.unsoldChecks}")
             listing.computer.encode().forEach { add("Listed|${listing.id}|$it") }
+        }
+        for (sh in secondhandMarket) {
+            add("Secondhand|${sh.id}|${sh.type.name}|${sh.isPlayerSold}|${sh.part.encode()}")
         }
         // Save each bench explicitly
         for (bench in synced) {
@@ -744,6 +745,7 @@ internal data class RepairSession(
             val pending = mutableListOf<Product>()
             val warehouse = mutableListOf<InventoryItem>()
             val inventory = mutableListOf<InventoryItem>()
+            val secondhandMarket = mutableListOf<SecondhandListing>()
             val stored = mutableMapOf<Int, MutableList<String>>()
             val listedLines = linkedMapOf<Int, MutableList<String>>()
             val benchLines = mutableMapOf<Int, MutableList<String>>()
@@ -760,6 +762,12 @@ internal data class RepairSession(
                             val destination = if (fields.first() == "Item") inventory else warehouse
                             destination += InventoryItem(fields[1].toInt(), type, decodePart(fields, 3))
                         }
+                    }
+                    "Secondhand" -> if (freeBuild && fields.size >= 11) {
+                        val sid = fields[1].toIntOrNull() ?: continue
+                        val type = ComputerPart.entries.firstOrNull { it.name == fields[2] } ?: continue
+                        val isPlayerSold = fields[3].toBooleanStrictOrNull() ?: false
+                        secondhandMarket += SecondhandListing(sid, type, decodePart(fields, 4), isPlayerSold)
                     }
                     "Stored" -> if (freeBuild) stored.getOrPut(fields[1].toInt()) { mutableListOf() }
                         .add(entry.substringAfter('|').substringAfter('|'))
@@ -859,7 +867,16 @@ internal data class RepairSession(
                     ?.substringAfter('=')?.toBooleanStrictOrNull() ?: false,
                 giveawayAvailable = entries.firstOrNull { it.startsWith("GiveawayAvailable=") }
                     ?.substringAfter('=')?.toBooleanStrictOrNull() ?: false,
-                listedComputers = listedLines.map { (id, lines) -> SelfOperatedListing(id, decodeComputer(lines)) },
+                listedComputers = listedLines.map { (id, lines) ->
+                    val unsold = lines.firstOrNull { it.startsWith("UnsoldChecks=") }
+                        ?.substringAfter('=')?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+                    SelfOperatedListing(id, decodeComputer(lines), unsold)
+                },
+                secondhandMarket = secondhandMarket,
+                secondhandSeed = entries.firstOrNull { it.startsWith("SecondhandSeed=") }
+                    ?.substringAfter('=')?.toIntOrNull()?.coerceAtLeast(1) ?: 1,
+                secondhandInitialized = entries.firstOrNull { it.startsWith("SecondhandInit=") }
+                    ?.substringAfter('=')?.toBooleanStrictOrNull() ?: secondhandMarket.isNotEmpty(),
                 activeOrders = decodedOrders,
                 completedOrders = entries.firstOrNull { it.startsWith("CompletedOrders=") }
                     ?.substringAfter('=')?.toIntOrNull()?.coerceAtLeast(0) ?: 0,

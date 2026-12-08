@@ -1,11 +1,13 @@
 package com.gamedraft.preview
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -43,6 +46,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 
 internal enum class TabletPage { Orders, ActiveOrders, Shop, Upgrade, Warehouse, SelfOperated }
+internal enum class WarehouseSubTab { Inventory, Warehouse, Secondhand }
 
 @Composable
 internal fun WorkshopTablet(
@@ -53,7 +57,7 @@ internal fun WorkshopTablet(
 ) {
     var session by sessionState
     var category by rememberSaveable { mutableStateOf(ShopCategory.Cases) }
-    var warehouseViewInventory by rememberSaveable { mutableStateOf(true) }
+    var warehouseSubTab by rememberSaveable { mutableStateOf(WarehouseSubTab.Inventory) }
     var selfViewShelf by rememberSaveable { mutableStateOf(true) }
     var orderFeedback by remember { mutableStateOf<OrderEvaluation?>(null) }
     var selfFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
@@ -64,13 +68,16 @@ internal fun WorkshopTablet(
     var pendingAbandonOrderId by remember { mutableStateOf<Int?>(null) }
     var orderFilter by rememberSaveable { mutableStateOf<OrderDifficulty?>(null) }
     LaunchedEffect(page, session.activeBenchIndex) {
-        if (page == TabletPage.Orders) {
-            session = session.ensureOrderBoard()
-        } else if (page == TabletPage.ActiveOrders) {
-            val benchOrder = session.activeOrders.firstOrNull { it.assignedBenchIndex == session.activeBenchIndex }
-            if (benchOrder != null) {
-                selectedActiveOrderId = benchOrder.id
+        when (page) {
+            TabletPage.Orders -> session = session.ensureOrderBoard()
+            TabletPage.Warehouse -> session = session.ensureSecondhandMarket()
+            TabletPage.ActiveOrders -> {
+                val benchOrder = session.activeOrders.firstOrNull { it.assignedBenchIndex == session.activeBenchIndex }
+                if (benchOrder != null) {
+                    selectedActiveOrderId = benchOrder.id
+                }
             }
+            else -> Unit
         }
     }
     val artwork = loadWorkbenchArtwork()
@@ -243,23 +250,41 @@ internal fun WorkshopTablet(
                     }
                     TabletPage.Warehouse -> {
                         Column(
-                            Modifier.weight(1f).fillMaxWidth(),
+                            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             WarehouseViewSelectorRow(
                                 label = "物品栏",
                                 count = "${session.inventory.size} 件",
-                                selected = warehouseViewInventory,
+                                selected = warehouseSubTab == WarehouseSubTab.Inventory,
                                 accent = AccentCyan,
-                                onClick = { warehouseViewInventory = true },
+                                onClick = { warehouseSubTab = WarehouseSubTab.Inventory },
                             )
                             WarehouseViewSelectorRow(
                                 label = "仓库",
                                 count = "${session.warehouse.size} 件",
-                                selected = !warehouseViewInventory,
+                                selected = warehouseSubTab == WarehouseSubTab.Warehouse,
                                 accent = Amber,
-                                onClick = { warehouseViewInventory = false },
+                                onClick = { warehouseSubTab = WarehouseSubTab.Warehouse },
                             )
+                            WarehouseViewSelectorRow(
+                                label = "二手商店",
+                                count = "${session.secondhandMarket.size} 件",
+                                selected = warehouseSubTab == WarehouseSubTab.Secondhand,
+                                accent = AccentGreen,
+                                onClick = {
+                                    session = session.ensureSecondhandMarket()
+                                    warehouseSubTab = WarehouseSubTab.Secondhand
+                                },
+                            )
+                            if (warehouseSubTab == WarehouseSubTab.Secondhand) {
+                                Box(Modifier.fillMaxWidth().height(1.dp).background(Border.copy(alpha = 0.5f)))
+                                val playerSoldCount = session.secondhandMarket.count { it.isPlayerSold }
+                                val cap = maxOf(SecondhandBaseCapacity, session.secondhandMarket.size)
+                                UpgradeStatusRow("货架容量", "${session.secondhandMarket.size}/$cap", AccentCyan)
+                                UpgradeStatusRow("已售可收回", "$playerSoldCount 件", if (playerSoldCount > 0) Amber else MutedText)
+                                UpgradeStatusRow("刷新时机", "交单后刷新", AccentGreen)
+                            }
                         }
                     }
                     TabletPage.SelfOperated -> {
@@ -402,26 +427,39 @@ internal fun WorkshopTablet(
                     )
                 }
                 TabletPage.Warehouse -> {
-                    if (warehouseViewInventory) {
-                        StorageList(
-                            title = "物品栏",
-                            items = session.inventory,
-                            action = "存入仓库",
-                            transfer = { session = session.deposit(it) },
-                            onRecycle = { session = session.recycleInventoryItem(it) },
-                            artwork = artwork,
-                            modifier = Modifier.weight(1f).fillMaxHeight(),
-                        )
-                    } else {
-                        StorageList(
-                            title = "仓库",
-                            items = session.warehouse,
-                            action = "取出到物品栏",
-                            transfer = { session = session.withdraw(it) },
-                            onRecycle = { session = session.recycleWarehouseItem(it) },
-                            artwork = artwork,
-                            modifier = Modifier.weight(1f).fillMaxHeight(),
-                        )
+                    when (warehouseSubTab) {
+                        WarehouseSubTab.Inventory -> {
+                            StorageList(
+                                title = "物品栏",
+                                items = session.inventory,
+                                action = "存入仓库",
+                                transfer = { session = session.deposit(it) },
+                                onRecycle = { session = session.sellInventoryToSecondhand(it) },
+                                artwork = artwork,
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                            )
+                        }
+                        WarehouseSubTab.Warehouse -> {
+                            StorageList(
+                                title = "仓库",
+                                items = session.warehouse,
+                                action = "取出到物品栏",
+                                transfer = { session = session.withdraw(it) },
+                                onRecycle = { session = session.sellWarehouseToSecondhand(it) },
+                                artwork = artwork,
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                            )
+                        }
+                        WarehouseSubTab.Secondhand -> {
+                            SecondhandMarketPanel(
+                                session = session,
+                                artwork = artwork,
+                                onBuy = { session = session.buySecondhand(it) },
+                                onSellInventory = { session = session.sellInventoryToSecondhand(it) },
+                                onSellWarehouse = { session = session.sellWarehouseToSecondhand(it) },
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                            )
+                        }
                     }
                 }
                 TabletPage.SelfOperated -> {
@@ -593,6 +631,38 @@ internal fun WorkshopTablet(
 }
 
 @Composable
+private fun VerticalScrollbarTrack(
+    scrollState: ScrollState,
+    accent: Color = AccentCyan,
+    modifier: Modifier = Modifier,
+) {
+    if (scrollState.maxValue <= 0) return
+    Canvas(modifier.width(4.dp).fillMaxHeight()) {
+        val trackHeight = size.height
+        if (trackHeight <= 0f) return@Canvas
+        val total = trackHeight + scrollState.maxValue.toFloat()
+        val thumbFraction = (trackHeight / total).coerceIn(0.18f, 1f)
+        val thumbHeight = (trackHeight * thumbFraction).coerceAtLeast(18f)
+        val scrollableSpan = (trackHeight - thumbHeight).coerceAtLeast(0f)
+        val progress = (scrollState.value.toFloat() / scrollState.maxValue.toFloat()).coerceIn(0f, 1f)
+        val thumbTop = scrollableSpan * progress
+        val radius = CornerRadius(size.width / 2f, size.width / 2f)
+        drawRoundRect(
+            color = Border.copy(alpha = 0.55f),
+            topLeft = Offset.Zero,
+            size = size,
+            cornerRadius = radius,
+        )
+        drawRoundRect(
+            color = accent.copy(alpha = 0.85f),
+            topLeft = Offset(0f, thumbTop),
+            size = Size(size.width, thumbHeight),
+            cornerRadius = radius,
+        )
+    }
+}
+
+@Composable
 private fun SettlementInvoiceDialog(
     invoice: SettlementInvoice,
     onDismiss: () -> Unit,
@@ -600,7 +670,7 @@ private fun SettlementInvoiceDialog(
     val accent = if (invoice.isAbandon) DangerRed else AccentGreen
     val hasSelfSales = invoice.selfSales.isNotEmpty()
     val profitColor = if (invoice.netProfit >= 0) AccentGreen else DangerRed
-    Box(
+    BoxWithConstraints(
         Modifier.fillMaxSize().background(Color(0xC2060A0F))
             .clickable(
                 interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
@@ -609,9 +679,13 @@ private fun SettlementInvoiceDialog(
             ),
         contentAlignment = Alignment.Center,
     ) {
+        val dialogMaxHeight = (maxHeight - 16.dp).coerceAtLeast(240.dp)
+        val listMaxHeight = (dialogMaxHeight * 0.42f).coerceIn(78.dp, 160.dp)
+        val bodyScroll = rememberScrollState()
         Column(
             Modifier
                 .width(if (invoice.isAbandon) 360.dp else 540.dp)
+                .heightIn(max = dialogMaxHeight)
                 .clip(CardShape)
                 .background(Brush.verticalGradient(listOf(PanelElevated, Panel)))
                 .border(1.5.dp, accent.copy(alpha = 0.85f), CardShape)
@@ -620,9 +694,10 @@ private fun SettlementInvoiceDialog(
                     indication = null,
                     onClick = {},
                 )
-                .padding(14.dp),
+                .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            // Pinned header
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -631,141 +706,175 @@ private fun SettlementInvoiceDialog(
                 GameText(invoice.title, fontSize = 15, color = accent)
                 GameText("客户 ${invoice.customerName}", fontSize = 11, color = MutedText)
             }
-            if (invoice.isAbandon) {
+
+            // Scrollable middle body with visible scrollbar indicator (never pushes Confirm button off screen)
+            Row(
+                Modifier.weight(1f, fill = false).fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 Column(
-                    Modifier.fillMaxWidth().heightIn(max = 220.dp).clip(SmallShape).background(SlotBackground)
-                        .border(1.dp, Border, SmallShape).verticalScroll(rememberScrollState()).padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    Modifier.weight(1f).verticalScroll(bodyScroll),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    for (line in invoice.lines) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            GameText(line.label, fontSize = 12, color = TextColor)
-                            GameText(
-                                if (line.amount >= 0) "+${yuan(line.amount)}" else yuan(line.amount),
-                                fontSize = 12,
-                                color = if (line.amount >= 0) AccentGreen else DangerRed,
-                            )
-                        }
-                    }
-                }
-                Row(
-                    Modifier.fillMaxWidth().clip(SmallShape).background(Panel)
-                        .border(1.dp, accent.copy(alpha = 0.6f), SmallShape).padding(horizontal = 10.dp, vertical = 7.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    GameText("总计扣除", fontSize = 13, color = TextColor)
-                    GameText(yuan(invoice.totalAmount), fontSize = 15, color = accent)
-                }
-            } else {
-                // Two-column layout: Left = Expenses (进货支出), Right = Income (客户收入)
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    // Left column: Expenses
-                    Column(
-                        Modifier.weight(1f).clip(SmallShape).background(SlotBackground)
-                            .border(1.dp, DangerRed.copy(alpha = 0.45f), SmallShape).padding(9.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        GameText("支出 · 进货成本", fontSize = 12, color = DangerRed)
-                        Box(Modifier.fillMaxWidth().height(1.dp).background(Border.copy(alpha = 0.6f)))
-                        Column(
-                            Modifier.fillMaxWidth().heightIn(min = 72.dp, max = 160.dp)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                    if (invoice.isAbandon) {
+                        val abandonScroll = rememberScrollState()
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(max = listMaxHeight).clip(SmallShape).background(SlotBackground)
+                                .border(1.dp, Border, SmallShape).padding(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            if (invoice.expenseLines.isEmpty()) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    GameText("无进货支出", fontSize = 11, color = MutedText)
-                                    GameText("¥0", fontSize = 11, color = MutedText)
-                                }
-                            } else {
-                                for (exp in invoice.expenseLines) {
+                            Column(
+                                Modifier.weight(1f).verticalScroll(abandonScroll),
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                for (line in invoice.lines) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        GameText(exp.label, fontSize = 11, color = TextColor, modifier = Modifier.weight(1f))
+                                        GameText(line.label, fontSize = 12, color = TextColor)
                                         GameText(
-                                            if (exp.amount > 0) "-${yuan(exp.amount)}" else "¥0",
-                                            fontSize = 11,
-                                            color = if (exp.amount > 0) DangerRed else AccentCyan,
+                                            if (line.amount >= 0) "+${yuan(line.amount)}" else yuan(line.amount),
+                                            fontSize = 12,
+                                            color = if (line.amount >= 0) AccentGreen else DangerRed,
                                         )
                                     }
                                 }
                             }
+                            VerticalScrollbarTrack(abandonScroll, accent = DangerRed)
                         }
-                        Box(Modifier.fillMaxWidth().height(1.dp).background(Border.copy(alpha = 0.6f)))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            GameText("支出合计", fontSize = 12, color = MutedText)
-                            GameText(
-                                if (invoice.expenseTotal > 0) "-${yuan(invoice.expenseTotal)}" else "¥0",
-                                fontSize = 12,
-                                color = if (invoice.expenseTotal > 0) DangerRed else AccentCyan,
-                            )
+                        Row(
+                            Modifier.fillMaxWidth().clip(SmallShape).background(Panel)
+                                .border(1.dp, accent.copy(alpha = 0.6f), SmallShape).padding(horizontal = 10.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            GameText("总计扣除", fontSize = 13, color = TextColor)
+                            GameText(yuan(invoice.totalAmount), fontSize = 15, color = accent)
                         }
-                    }
+                    } else {
+                        val expenseScroll = rememberScrollState()
+                        val incomeScroll = rememberScrollState()
+                        // Two-column layout: Left = Expenses (进货支出), Right = Income (客户收入)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            // Left column: Expenses
+                            Column(
+                                Modifier.weight(1f).clip(SmallShape).background(SlotBackground)
+                                    .border(1.dp, DangerRed.copy(alpha = 0.45f), SmallShape).padding(9.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                GameText("支出 · 进货成本", fontSize = 12, color = DangerRed)
+                                Box(Modifier.fillMaxWidth().height(1.dp).background(Border.copy(alpha = 0.6f)))
+                                Row(
+                                    Modifier.fillMaxWidth().heightIn(min = 60.dp, max = listMaxHeight),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Column(
+                                        Modifier.weight(1f).verticalScroll(expenseScroll),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        if (invoice.expenseLines.isEmpty()) {
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                GameText("无进货支出", fontSize = 11, color = MutedText)
+                                                GameText("¥0", fontSize = 11, color = MutedText)
+                                            }
+                                        } else {
+                                            for (exp in invoice.expenseLines) {
+                                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                    GameText(exp.label, fontSize = 11, color = TextColor, modifier = Modifier.weight(1f))
+                                                    GameText(
+                                                        if (exp.amount > 0) "-${yuan(exp.amount)}" else "¥0",
+                                                        fontSize = 11,
+                                                        color = if (exp.amount > 0) DangerRed else AccentCyan,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    VerticalScrollbarTrack(expenseScroll, accent = DangerRed)
+                                }
+                                Box(Modifier.fillMaxWidth().height(1.dp).background(Border.copy(alpha = 0.6f)))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    GameText("支出合计", fontSize = 12, color = MutedText)
+                                    GameText(
+                                        if (invoice.expenseTotal > 0) "-${yuan(invoice.expenseTotal)}" else "¥0",
+                                        fontSize = 12,
+                                        color = if (invoice.expenseTotal > 0) DangerRed else AccentCyan,
+                                    )
+                                }
+                            }
 
-                    // Right column: Income
-                    Column(
-                        Modifier.weight(1f).clip(SmallShape).background(SlotBackground)
-                            .border(1.dp, AccentGreen.copy(alpha = 0.45f), SmallShape).padding(9.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        GameText("收入 · 客户结算", fontSize = 12, color = AccentGreen)
-                        Box(Modifier.fillMaxWidth().height(1.dp).background(Border.copy(alpha = 0.6f)))
+                            // Right column: Income
+                            Column(
+                                Modifier.weight(1f).clip(SmallShape).background(SlotBackground)
+                                    .border(1.dp, AccentGreen.copy(alpha = 0.45f), SmallShape).padding(9.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                GameText("收入 · 客户结算", fontSize = 12, color = AccentGreen)
+                                Box(Modifier.fillMaxWidth().height(1.dp).background(Border.copy(alpha = 0.6f)))
+                                Row(
+                                    Modifier.fillMaxWidth().heightIn(min = 60.dp, max = listMaxHeight),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Column(
+                                        Modifier.weight(1f).verticalScroll(incomeScroll),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        for (line in invoice.lines) {
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                GameText(line.label, fontSize = 11, color = TextColor, modifier = Modifier.weight(1f))
+                                                GameText("+${yuan(line.amount)}", fontSize = 11, color = AccentGreen)
+                                            }
+                                        }
+                                        if (hasSelfSales) {
+                                            Box(Modifier.fillMaxWidth().height(1.dp).background(Amber.copy(alpha = 0.45f)))
+                                            GameText("自营整机成交", fontSize = 11, color = Amber)
+                                            for (sale in invoice.selfSales) {
+                                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                    GameText(sale.name, fontSize = 10, color = TextColor, modifier = Modifier.weight(1f))
+                                                    GameText("+${yuan(sale.price)}", fontSize = 11, color = Amber)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    VerticalScrollbarTrack(incomeScroll, accent = AccentGreen)
+                                }
+                                Box(Modifier.fillMaxWidth().height(1.dp).background(Border.copy(alpha = 0.6f)))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    GameText("收入合计", fontSize = 12, color = MutedText)
+                                    GameText("+${yuan(invoice.totalAmount)}", fontSize = 12, color = AccentGreen)
+                                }
+                            }
+                        }
+                        // Summary bar: Actual credit + Net Profit (收入 - 支出)
                         Column(
-                            Modifier.fillMaxWidth().heightIn(min = 72.dp, max = 160.dp)
-                                .verticalScroll(rememberScrollState()),
+                            Modifier.fillMaxWidth().clip(SmallShape).background(Panel)
+                                .border(1.dp, profitColor.copy(alpha = 0.65f), SmallShape)
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            for (line in invoice.lines) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    GameText(line.label, fontSize = 11, color = TextColor, modifier = Modifier.weight(1f))
-                                    GameText("+${yuan(line.amount)}", fontSize = 11, color = AccentGreen)
-                                }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                GameText(if (hasSelfSales) "本次总入账" else "本次入账（应收）", fontSize = 12, color = MutedText)
+                                GameText("+${yuan(invoice.totalAmount)}", fontSize = 13, color = AccentCyan)
                             }
-                            if (hasSelfSales) {
-                                Box(Modifier.fillMaxWidth().height(1.dp).background(Amber.copy(alpha = 0.45f)))
-                                GameText("自营整机成交", fontSize = 11, color = Amber)
-                                for (sale in invoice.selfSales) {
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        GameText(sale.name, fontSize = 10, color = TextColor, modifier = Modifier.weight(1f))
-                                        GameText("+${yuan(sale.price)}", fontSize = 11, color = Amber)
-                                    }
-                                }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                GameText("合计盈利（收入 - 支出）", fontSize = 13, color = TextColor)
+                                GameText(
+                                    if (invoice.netProfit >= 0) "+${yuan(invoice.netProfit)}" else yuan(invoice.netProfit),
+                                    fontSize = 15,
+                                    color = profitColor,
+                                )
                             }
                         }
-                        Box(Modifier.fillMaxWidth().height(1.dp).background(Border.copy(alpha = 0.6f)))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            GameText("收入合计", fontSize = 12, color = MutedText)
-                            GameText("+${yuan(invoice.totalAmount)}", fontSize = 12, color = AccentGreen)
-                        }
+                    }
+                    if (invoice.xpEarned > 0) {
+                        GameText("获得声望经验 +${invoice.xpEarned}", fontSize = 12, color = Amber)
                     }
                 }
-                // Summary bar: Actual credit + Net Profit (收入 - 支出)
-                Column(
-                    Modifier.fillMaxWidth().clip(SmallShape).background(Panel)
-                        .border(1.dp, profitColor.copy(alpha = 0.65f), SmallShape)
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        GameText(if (hasSelfSales) "本次总入账" else "本次入账（应收）", fontSize = 12, color = MutedText)
-                        GameText("+${yuan(invoice.totalAmount)}", fontSize = 13, color = AccentCyan)
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        GameText("合计盈利（收入 - 支出）", fontSize = 13, color = TextColor)
-                        GameText(
-                            if (invoice.netProfit >= 0) "+${yuan(invoice.netProfit)}" else yuan(invoice.netProfit),
-                            fontSize = 15,
-                            color = profitColor,
-                        )
-                    }
-                }
+                VerticalScrollbarTrack(bodyScroll, accent = accent)
             }
-            if (invoice.xpEarned > 0) {
-                GameText("获得声望经验 +${invoice.xpEarned}", fontSize = 12, color = Amber)
-            }
+
+            // Pinned bottom confirm button (never clipped)
             GameButton("确认", onDismiss, Modifier.fillMaxWidth(), primary = true)
         }
     }
@@ -862,7 +971,7 @@ private fun SelfOperatedContent(
         }
         GameText(
             if (showShelf) {
-                "系统自动定价，每成功交付 1 笔客户单自动独立判定成交；升星后在售价格与成交率实时同步。"
+                "系统自动定价，每成功交付 1 笔客户单自动独立判定成交（每次未成交下次额外 +${SelfSalePityStepPercent}% 保底加成，直至必售）；升星后在售价格与成交率实时同步。"
             } else {
                 "免费送出整机不获资金，直接按基准售价折算声望（受当前星级预算上限 ${yuan(tier.selfSaleBudgetCap)} 封顶）。"
             },
@@ -907,6 +1016,7 @@ private fun SelfOperatedContent(
                 } else {
                     for (listing in session.listedComputers) {
                         val pricing = session.calculateSelfOperatedPricing(listing.computer)
+                        val effectiveChance = listing.effectiveSaleChance(pricing.saleChancePercent)
                         val caseProd = listing.computer.parts[ComputerPart.Chassis]?.product
                         Row(
                             Modifier.fillMaxWidth().clip(CardShape)
@@ -928,7 +1038,12 @@ private fun SelfOperatedContent(
                                 GameText(listing.computer.selfOperatedSummary(), fontSize = 11, color = MutedText)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     GameText("售价 ${yuan(pricing.finalPrice)}", fontSize = 12, color = Amber)
-                                    GameText("单次成交率 ${pricing.saleChancePercent}%", fontSize = 11, color = AccentGreen)
+                                    val chanceText = if (listing.unsoldChecks > 0) {
+                                        "下次成交率 $effectiveChance%（基础 ${pricing.saleChancePercent}% + 保底 ${listing.unsoldChecks * SelfSalePityStepPercent}%）"
+                                    } else {
+                                        "单次成交率 $effectiveChance%"
+                                    }
+                                    GameText(chanceText, fontSize = 11, color = AccentGreen)
                                 }
                             }
                             GameButton("无损下架", { onUnlist(listing.id) })
@@ -1721,12 +1836,268 @@ private fun StorageList(
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (recycleValue != null) {
                             GameButton(
-                                label = if (recycleValue == 0) "清理 ¥0" else "回收 ${yuan(recycleValue)}",
+                                label = if (recycleValue == 0) "二手处理 ¥0" else "二手出售 ${yuan(recycleValue)}",
                                 onClick = { onRecycle(item.id) },
                             )
                         }
                         GameButton(action, { transfer(item.id) })
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SecondhandMarketPanel(
+    session: RepairSession,
+    artwork: WorkbenchArtwork,
+    onBuy: (Int) -> Unit,
+    onSellInventory: (Int) -> Unit,
+    onSellWarehouse: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var showBuyShelf by rememberSaveable { mutableStateOf(true) }
+    val market = session.secondhandMarket
+    val playerSoldCount = market.count { it.isPlayerSold }
+    val displayCap = maxOf(SecondhandBaseCapacity, market.size)
+
+    val sellables = buildList {
+        for (item in session.inventory) {
+            val price = item.secondhandSellPrice() ?: continue
+            add(Triple(item, true, price))
+        }
+        for (item in session.warehouse) {
+            val price = item.secondhandSellPrice() ?: continue
+            add(Triple(item, false, price))
+        }
+    }.sortedWith(
+        compareBy<Triple<InventoryItem, Boolean, Int>>(
+            { it.first.type.inventoryOrder },
+            { -(it.third) },
+            { it.first.id },
+        ),
+    )
+
+    Column(
+        modifier.clip(CardShape).background(SlotBackground).border(1.dp, Border, CardShape).padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            GameText("二手商店", fontSize = 14, color = TextColor)
+            Box(Modifier.clip(SmallShape).background(PanelElevated).padding(horizontal = 7.dp, vertical = 2.dp)) {
+                val capBadge = if (playerSoldCount > 0) {
+                    "${market.size}/$displayCap 件（含自售 $playerSoldCount）"
+                } else {
+                    "${market.size}/$SecondhandBaseCapacity 件"
+                }
+                GameText(capBadge, fontSize = 11, color = if (playerSoldCount > 0) Amber else AccentCyan)
+            }
+        }
+        GameText(
+            "每次交单后随机刷新 20 件高价二手件（耐久 0~80）；买卖同价（新品原价×耐久%×25%），不享任何升级；出售所有单件均暂存货架可原价收回，下次交单后清空。",
+            fontSize = 10,
+            color = MutedText,
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            TabletTabChip("二手货架 (${market.size})", showBuyShelf, { showBuyShelf = true }, Modifier.weight(1f))
+            TabletTabChip("出售手中件 (${sellables.size})", !showBuyShelf, { showBuyShelf = false }, Modifier.weight(1f))
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Border.copy(alpha = 0.55f)))
+
+        if (showBuyShelf) {
+            val sortedMarket = market.sortedWith(
+                compareBy<SecondhandListing>(
+                    { !it.isPlayerSold },
+                    { it.type.inventoryOrder },
+                    { -(it.product?.price ?: 0) },
+                    { -it.part.durability },
+                    { it.id },
+                ),
+            )
+            if (sortedMarket.isEmpty()) {
+                Box(
+                    Modifier.fillMaxWidth().clip(SmallShape).background(Panel)
+                        .border(1.dp, Border, SmallShape).padding(14.dp),
+                ) {
+                    GameText("当前二手货架已清空，完成下一笔客户委托后将重新刷新 20 件二手物品。", fontSize = 12, color = MutedText)
+                }
+            } else {
+                val listScroll = rememberScrollState()
+                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(
+                        Modifier.weight(1f).verticalScroll(listScroll),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        for (listing in sortedMarket) key(listing.id) {
+                            val prod = listing.product
+                            val price = listing.price
+                            val affordable = session.canBuySecondhand(listing.id)
+                            val overdraft = affordable && session.balance < price
+                            val durColor = when {
+                                listing.part.durability >= 50 -> AccentGreen
+                                listing.part.durability >= 20 -> Amber
+                                else -> DangerRed
+                            }
+                            Row(
+                                Modifier.fillMaxWidth().clip(CardShape)
+                                    .background(
+                                        if (listing.isPlayerSold) {
+                                            Brush.horizontalGradient(listOf(Color(0xFF292416), Panel))
+                                        } else {
+                                            Brush.horizontalGradient(listOf(PanelElevated, Panel))
+                                        },
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (listing.isPlayerSold) Amber.copy(alpha = 0.65f) else Border,
+                                        CardShape,
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(
+                                    Modifier.size(72.dp, 44.dp).clip(SmallShape).background(SlotBackground)
+                                        .border(1.dp, Border.copy(alpha = 0.8f), SmallShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (prod?.board != null) {
+                                        BoardThumbnail(prod.board, Modifier.size(64.dp, 38.dp), artwork)
+                                    } else if (prod?.caseStyle != null) {
+                                        CaseShopThumbnail(prod, Modifier.size(64.dp, 38.dp), artwork)
+                                    } else {
+                                        PartThumbnail(artwork, listing.type, prod, Modifier.size(64.dp, 38.dp))
+                                    }
+                                }
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        if (listing.isPlayerSold) {
+                                            Box(
+                                                Modifier.clip(SmallShape)
+                                                    .background(Amber.copy(alpha = 0.22f))
+                                                    .border(1.dp, Amber.copy(alpha = 0.7f), SmallShape)
+                                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                                            ) {
+                                                GameText("已售可收回", fontSize = 9, color = Amber)
+                                            }
+                                        }
+                                        GameText(prod?.shopName ?: listing.type.label, fontSize = 13)
+                                    }
+                                    if (listing.type.hasDurability) {
+                                        Row(
+                                            Modifier.fillMaxWidth(0.8f),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            GameText("耐久 ${listing.part.durability}", fontSize = 11, color = durColor)
+                                            Box(Modifier.weight(1f).height(5.dp).clip(SmallShape).background(SlotBackground)) {
+                                                Box(
+                                                    Modifier.fillMaxWidth((listing.part.durability / 100f).coerceIn(0f, 1f))
+                                                        .fillMaxHeight().background(durColor),
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        GameText("${listing.type.label} · 完好", fontSize = 11, color = MutedText)
+                                    }
+                                    if (prod != null) {
+                                        GameText("新品原价 ${yuan(prod.price)}", fontSize = 10, color = MutedText)
+                                    }
+                                }
+                                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    GameText(yuan(price), fontSize = 14, color = Amber)
+                                    GameButton(
+                                        label = when {
+                                            !affordable -> "超透支上限"
+                                            listing.isPlayerSold -> "原价收回"
+                                            overdraft -> "透支购买"
+                                            else -> "购买"
+                                        },
+                                        onClick = { onBuy(listing.id) },
+                                        primary = affordable,
+                                        enabled = affordable,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    VerticalScrollbarTrack(listScroll, accent = AccentCyan)
+                }
+            }
+        } else {
+            if (sellables.isEmpty()) {
+                Box(
+                    Modifier.fillMaxWidth().clip(SmallShape).background(Panel)
+                        .border(1.dp, Border, SmallShape).padding(14.dp),
+                ) {
+                    GameText("物品栏与仓库中暂无可出售的单件硬件。", fontSize = 12, color = MutedText)
+                }
+            } else {
+                val sellScroll = rememberScrollState()
+                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(
+                        Modifier.weight(1f).verticalScroll(sellScroll),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        for ((item, fromInventory, sellPrice) in sellables) key(if (fromInventory) "inv_${item.id}" else "wh_${item.id}") {
+                            val prod = item.part.product
+                            val durColor = if (item.part.working) AccentGreen else DangerRed
+                            Row(
+                                Modifier.fillMaxWidth().clip(CardShape)
+                                    .background(Brush.horizontalGradient(listOf(PanelElevated, Panel)))
+                                    .border(1.dp, Border, CardShape)
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(
+                                    Modifier.size(72.dp, 44.dp).clip(SmallShape).background(SlotBackground)
+                                        .border(1.dp, Border.copy(alpha = 0.8f), SmallShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    PartThumbnail(artwork, item.type, prod, Modifier.size(64.dp, 38.dp))
+                                }
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Box(Modifier.clip(SmallShape).background(SlotBackground).padding(horizontal = 5.dp, vertical = 1.dp)) {
+                                            GameText(
+                                                if (fromInventory) "物品栏" else "仓库",
+                                                fontSize = 9,
+                                                color = if (fromInventory) AccentCyan else Amber,
+                                            )
+                                        }
+                                        GameText(prod?.shopName ?: item.label, fontSize = 13)
+                                    }
+                                    if (item.type.hasDurability) {
+                                        GameText("耐久 ${item.part.durability}", fontSize = 11, color = durColor)
+                                    } else {
+                                        GameText(item.type.label, fontSize = 11, color = MutedText)
+                                    }
+                                }
+                                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    GameText(yuan(sellPrice), fontSize = 14, color = AccentGreen)
+                                    GameButton(
+                                        label = if (sellPrice == 0) "处理 ¥0" else "出售 ${yuan(sellPrice)}",
+                                        onClick = {
+                                            if (fromInventory) onSellInventory(item.id) else onSellWarehouse(item.id)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    VerticalScrollbarTrack(sellScroll, accent = AccentGreen)
                 }
             }
         }

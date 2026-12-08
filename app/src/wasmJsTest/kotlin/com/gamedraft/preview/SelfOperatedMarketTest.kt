@@ -213,6 +213,22 @@ class SelfOperatedMarketTest {
         assertEquals(5, afterSubmit.reputationXp)
         assertTrue(afterSubmit.listedComputers.isEmpty())
         assertTrue(afterSubmit.giveawayAvailable)
+
+        // Unsold rolls increment unsoldChecks (+15% pity per failed completed order) and persist across save/restore
+        val highRollRandom = object : Random() {
+            override fun nextBits(bitCount: Int): Int = 0
+            override fun nextInt(until: Int): Int = 70 // Fails initial 60%, succeeds after 1 pity (+15% -> 75%)!
+        }
+        val (afterMiss, missSales) = withListings.rollSelfOperatedSales(highRollRandom)
+        assertTrue(missSales.isEmpty())
+        assertEquals(2, afterMiss.listedComputers.size)
+        assertEquals(1, afterMiss.listedComputers.first().unsoldChecks)
+        val restoredMiss = RepairSession.restore(afterMiss.save())
+        assertEquals(1, restoredMiss.listedComputers.first().unsoldChecks)
+        assertEquals(75, restoredMiss.listedComputers.first().effectiveSaleChance(60))
+        val (afterPityHit, pitySales) = restoredMiss.rollSelfOperatedSales(highRollRandom)
+        assertEquals(2, pitySales.size)
+        assertTrue(afterPityHit.listedComputers.isEmpty())
     }
 
     @Test

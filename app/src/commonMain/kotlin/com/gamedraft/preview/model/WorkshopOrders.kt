@@ -1399,6 +1399,7 @@ internal fun RepairSession.submitOrder(
             )
         }
     }
+    paid = paid.refreshSecondhandMarket()
     val (afterSales, soldSelfPcs) = paid.rollSelfOperatedSales(random)
     if (soldSelfPcs.isEmpty()) {
         return afterSales to evaluation

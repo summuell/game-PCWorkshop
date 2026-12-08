@@ -2,6 +2,8 @@ package com.gamedraft.preview
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -224,17 +226,71 @@ class ShopCatalogTest {
         assertEquals(150, session.thermalMeterDurationMillis)
         assertTrue(!session.canBuyTool(ShopTool.PowerMeterLv5))
 
-        // Second-hand recycling tiers: 80-100 => 50%, 50-79 => 20%, 1-49 => 5% (min 1), 0 => 0
-        val gpu100 = InventoryItem(901, ComputerPart.GraphicsCard, Product.Rx6600.newPart().copy(durability = 90))
+        // Unified secondhand pricing: newPrice * durability% * 0.25 (unaffected by any upgrades)
+        val gpu90 = InventoryItem(901, ComputerPart.GraphicsCard, Product.Rx6600.newPart().copy(durability = 90))
+        val gpu80 = InventoryItem(906, ComputerPart.GraphicsCard, Product.Rtx5090.newPart().copy(durability = 80))
         val gpu60 = InventoryItem(902, ComputerPart.GraphicsCard, Product.Rx6600.newPart().copy(durability = 60))
         val gpu20 = InventoryItem(903, ComputerPart.GraphicsCard, Product.Rx6600.newPart().copy(durability = 20))
         val gpu0 = InventoryItem(904, ComputerPart.GraphicsCard, Product.Rx6600.newPart().copy(durability = 0))
         val cable = InventoryItem(905, ComputerPart.MotherboardCable, Product.BoardLead.newPart())
-        assertEquals(700, gpu100.recyclePrice()) // 1399 * 0.5 = 699.5 -> 700
-        assertEquals(280, gpu60.recyclePrice())  // 1399 * 0.2 = 279.8 -> 280
-        assertEquals(70, gpu20.recyclePrice())   // 1399 * 0.05 = 69.95 -> 70
+        assertEquals(315, gpu90.recyclePrice())  // 1399 * 0.9 * 0.25 = 314.775 -> 315
+        assertEquals(3200, gpu80.recyclePrice()) // 15999 * 0.8 * 0.25 = 3199.8 -> 3200
+        assertEquals(210, gpu60.recyclePrice())  // 1399 * 0.6 * 0.25 = 209.85 -> 210
+        assertEquals(70, gpu20.recyclePrice())   // 1399 * 0.2 * 0.25 = 69.95 -> 70
         assertEquals(0, gpu0.recyclePrice())
-        assertEquals(25, cable.recyclePrice())   // 49 * 0.5 = 24.5 -> 25
+        assertEquals(12, cable.recyclePrice())   // 49 * 1.0 * 0.25 = 12.25 -> 12
+
+        // Secondhand Market: 20 random valuable items (newPrice >= 1000, dur 0..80), buy == sell with no upgrade bonuses,
+        // selling any item (even cheap cable) temporarily expands shelf capacity for lossless buyback,
+        // and submitting an order clears sold items and refreshes 20 new valuable items!
+        var sh = RepairSession(balance = 50_000, reputationStars = 5, supplyChannelLevel = 5)
+            .ensureSecondhandMarket()
+        assertEquals(20, sh.secondhandMarket.size)
+        for (item in sh.secondhandMarket) {
+            val prod = assertNotNull(item.product)
+            assertTrue(prod.price >= SecondhandMinNewPrice, "Secondhand shelf must only spawn valuable items, got ${prod.shopName} (${prod.price})")
+            assertTrue(item.part.durability in 0..80, "Durability must be 0..80, got ${item.part.durability}")
+            assertEquals((prod.price * (item.part.durability / 100.0) * 0.25).toInt().let {
+                kotlin.math.round(prod.price * (item.part.durability / 100.0) * 0.25).toInt()
+            }, item.price)
+            assertFalse(item.isPlayerSold)
+        }
+        // Buy 1 secondhand item -> pays exact item.price (NO supply channel 20% discount!)
+        val picked = sh.secondhandMarket.first { it.price > 0 }
+        val balBeforeBuy = sh.balance
+        sh = sh.buySecondhand(picked.id)
+        assertEquals(balBeforeBuy - picked.price, sh.balance)
+        assertEquals(19, sh.secondhandMarket.size)
+        val boughtInvItem = sh.inventory.first()
+        assertEquals(picked.price, boughtInvItem.part.costBasis)
+
+        // Sell a cheap ¥49 cable & the bought item -> temporarily expands shelf above 20, exact lossless buyback!
+        sh = sh.buy(Product.BoardLead)
+        val cableInvId = sh.inventory.first { it.type == ComputerPart.MotherboardCable }.id
+        val balBeforeSell = sh.balance
+        sh = sh.sellInventoryToSecondhand(cableInvId)
+        assertEquals(balBeforeSell + 12, sh.balance)
+        assertEquals(20, sh.secondhandMarket.size)
+        val soldCableListing = sh.secondhandMarket.first { it.isPlayerSold && it.type == ComputerPart.MotherboardCable }
+        assertEquals(12, soldCableListing.price)
+        sh = sh.sellInventoryToSecondhand(boughtInvItem.id)
+        assertEquals(21, sh.secondhandMarket.size) // Temporarily expanded beyond 20!
+
+        // Save/restore preserves secondhand market and player-sold items
+        val restoredSh = RepairSession.restore(sh.save())
+        assertEquals(21, restoredSh.secondhandMarket.size)
+        assertEquals(2, restoredSh.secondhandMarket.count { it.isPlayerSold })
+
+        // Reclaim sold cable at exact same price (¥12)
+        val reclaimed = restoredSh.buySecondhand(soldCableListing.id)
+        assertEquals(restoredSh.balance - 12, reclaimed.balance)
+        assertEquals(20, reclaimed.secondhandMarket.size)
+
+        // Refresh after order completion clears player-sold items and restores 20 fresh valuable items
+        val refreshedSh = reclaimed.refreshSecondhandMarket()
+        assertEquals(20, refreshedSh.secondhandMarket.size)
+        assertTrue(refreshedSh.secondhandMarket.none { it.isPlayerSold })
+        assertTrue(refreshedSh.secondhandMarket.all { (it.product?.price ?: 0) >= SecondhandMinNewPrice })
 
         val restored = RepairSession.restore(session.save())
         assertEquals(5, restored.studioLevel)

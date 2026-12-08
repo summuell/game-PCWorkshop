@@ -233,18 +233,7 @@ internal fun shopCategoryForSlot(slot: ComputerPart): ShopCategory? = when (slot
     else -> null
 }
 
-internal fun InventoryItem.recyclePrice(): Int? {
-    if (storedComputer != null) return null
-    if (type == ComputerPart.SidePanel) return null
-    val basePrice = part.product?.price ?: return null
-    if (!type.hasDurability) return (basePrice * 0.5).roundToInt()
-    return when {
-        part.durability >= 80 -> (basePrice * 0.5).roundToInt()
-        part.durability >= 50 -> (basePrice * 0.2).roundToInt()
-        part.durability >= 1 -> (basePrice * 0.05).roundToInt().coerceAtLeast(1)
-        else -> 0
-    }
-}
+internal fun InventoryItem.recyclePrice(): Int? = secondhandSellPrice()
 
 internal fun yuan(amount: Int): String {
     val neg = amount < 0

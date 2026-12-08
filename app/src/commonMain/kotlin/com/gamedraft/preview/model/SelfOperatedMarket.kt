@@ -3,10 +3,16 @@ package com.gamedraft.preview
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
+internal const val SelfSalePityStepPercent = 15
+
 internal data class SelfOperatedListing(
     val id: Int,
     val computer: StoredComputer,
-)
+    val unsoldChecks: Int = 0,
+) {
+    fun effectiveSaleChance(baseChancePercent: Int): Int =
+        (baseChancePercent + unsoldChecks * SelfSalePityStepPercent).coerceIn(0, 100)
+}
 
 internal sealed interface SelfOperatedSource {
     data class Bench(val benchIndex: Int) : SelfOperatedSource
@@ -431,14 +437,17 @@ internal fun RepairSession.rollSelfOperatedSales(
     val sold = mutableListOf<SelfSaleRecord>()
     for (listing in listedComputers) {
         val pricing = calculateSelfOperatedPricing(listing.computer)
+        val effectiveChance = listing.effectiveSaleChance(pricing.saleChancePercent)
         val roll = random.nextInt(100)
-        if (roll < pricing.saleChancePercent) {
+        if (roll < effectiveChance) {
             sold += SelfSaleRecord(listing.computer.selfOperatedName(), pricing.finalPrice)
         } else {
-            remaining += listing
+            remaining += listing.copy(unsoldChecks = listing.unsoldChecks + 1)
         }
     }
-    if (sold.isEmpty()) return this to emptyList()
+    if (sold.isEmpty()) {
+        return copy(listedComputers = remaining) to emptyList()
+    }
     val revenue = sold.sumOf { it.price }
     return copy(
         balance = balance + revenue,
