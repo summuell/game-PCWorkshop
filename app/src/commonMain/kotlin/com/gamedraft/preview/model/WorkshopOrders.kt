@@ -392,6 +392,10 @@ internal data class WorkshopOrder(
     val originalSnapshot: OriginalBuildSnapshot? = null,
     val assignedBenchIndex: Int? = null,
     val budgetCap: Int = 0,
+    val discoveredSlots: Set<ComputerPart> = emptySet(),
+    val discoveredPaste: Boolean = false,
+    val discoveredPower: Boolean = false,
+    val discoveredCooling: Boolean = false,
 ) {
     fun encode(prefix: String): List<String> = buildList {
         val safeTitle = title.replace('|', '/').replace('\n', ' ')
@@ -400,6 +404,10 @@ internal data class WorkshopOrder(
         add("$prefix|Meta|$id|${difficulty.name}|${kind.name}|$customerName|$safeTitle|$safeDesc|$reward|$benchStr|$budgetCap")
         for (req in requirements) {
             add("$prefix|Req|${req.encode()}")
+        }
+        if (discoveredSlots.isNotEmpty() || discoveredPaste || discoveredPower || discoveredCooling) {
+            val slotCsv = discoveredSlots.joinToString(",") { it.name }
+            add("$prefix|Disc|$slotCsv|$discoveredPaste|$discoveredPower|$discoveredCooling")
         }
         originalSnapshot?.let { addAll(it.encode(prefix)) }
     }
@@ -418,6 +426,16 @@ internal fun decodeWorkshopOrder(entries: List<String>, prefix: String): Worksho
     val reqs = entries.filter { it.startsWith("$prefix|Req|") }
         .mapNotNull { OrderRequirement.decode(it.removePrefix("$prefix|Req|")) }
     if (reqs.isEmpty()) return null
+    val discLine = entries.firstOrNull { it.startsWith("$prefix|Disc|") }?.removePrefix("$prefix|Disc|")
+    val discFields = discLine?.split('|').orEmpty()
+    val discSlots = discFields.getOrNull(0).orEmpty()
+        .split(',')
+        .filter { it.isNotBlank() }
+        .mapNotNull { name -> ComputerPart.entries.firstOrNull { it.name == name } }
+        .toSet()
+    val discPaste = discFields.getOrNull(1)?.toBooleanStrictOrNull() ?: false
+    val discPower = discFields.getOrNull(2)?.toBooleanStrictOrNull() ?: false
+    val discCooling = discFields.getOrNull(3)?.toBooleanStrictOrNull() ?: false
     val snapshot = OriginalBuildSnapshot.decode(entries, prefix)
     return WorkshopOrder(
         id = id,
@@ -432,6 +450,10 @@ internal fun decodeWorkshopOrder(entries: List<String>, prefix: String): Worksho
         originalSnapshot = snapshot,
         assignedBenchIndex = benchIdx,
         budgetCap = budgetCap,
+        discoveredSlots = discSlots,
+        discoveredPaste = discPaste,
+        discoveredPower = discPower,
+        discoveredCooling = discCooling,
     )
 }
 
@@ -795,6 +817,554 @@ internal fun RepairSession.evaluateOrder(orderId: Int): OrderEvaluation {
 internal fun RepairSession.evaluateActiveOrder(): OrderEvaluation {
     val first = activeOrders.firstOrNull() ?: return OrderEvaluation(false, "当前没有进行中的委托。")
     return evaluateOrder(first.id)
+}
+
+internal data class OrderChecklistItem(
+    val id: String,
+    val label: String,
+    val discovered: Boolean,
+    val completed: Boolean,
+    val category: String = "",
+) {
+    val displayText: String get() = if (discovered) label else "？？？"
+}
+
+internal fun RepairSession.updateOrderDiscovery(
+    orderId: Int,
+    transform: (WorkshopOrder) -> WorkshopOrder,
+): RepairSession {
+    if (activeOrders.none { it.id == orderId }) return this
+    return copy(
+        activeOrders = activeOrders.map { order ->
+            if (order.id == orderId) transform(order) else order
+        },
+    )
+}
+
+internal fun RepairSession.recordOrderPartRemoved(orderId: Int, slot: ComputerPart): RepairSession =
+    updateOrderDiscovery(orderId) { order ->
+        val nextSlots = order.discoveredSlots + slot
+        val nextPaste = order.discoveredPaste || slot == ComputerPart.Cooler || slot == ComputerPart.Processor
+        if (nextSlots == order.discoveredSlots && nextPaste == order.discoveredPaste) order
+        else order.copy(discoveredSlots = nextSlots, discoveredPaste = nextPaste)
+    }
+
+internal fun RepairSession.recordOrderPasteTouched(orderId: Int): RepairSession =
+    updateOrderDiscovery(orderId) { order ->
+        if (order.discoveredPaste) order else order.copy(discoveredPaste = true)
+    }
+
+internal fun RepairSession.markPowerMeterChecked(benchIndex: Int = activeBenchIndex): RepairSession {
+    val owner = benchAt(benchIndex).ownership as? BenchOwnership.Order ?: return this
+    return updateOrderDiscovery(owner.orderId) { order ->
+        if (order.discoveredPower) order else order.copy(discoveredPower = true)
+    }
+}
+
+internal fun RepairSession.markThermalMeterChecked(benchIndex: Int = activeBenchIndex): RepairSession {
+    val owner = benchAt(benchIndex).ownership as? BenchOwnership.Order ?: return this
+    return updateOrderDiscovery(owner.orderId) { order ->
+        if (order.discoveredCooling) order else order.copy(discoveredCooling = true)
+    }
+}
+
+/**
+ * Builds the Car-Mechanic-Simulator-style per-line checklist for an active order.
+ * Invariant: all items discovered && completed <=> evaluateOrder(orderId).passed == true.
+ */
+internal fun RepairSession.buildOrderChecklist(orderId: Int): List<OrderChecklistItem> {
+    val order = activeOrders.firstOrNull { it.id == orderId } ?: return emptyList()
+    val benchIdx = order.assignedBenchIndex
+    if (benchIdx == null || benchIdx !in 0 until workbenchLevel) {
+        return listOf(
+            OrderChecklistItem("bench_missing", "将客户主机放回空闲工作台", discovered = true, completed = false, category = "工位"),
+        )
+    }
+    val target = forBench(benchIdx)
+    val snap = order.originalSnapshot
+    val record = target.benchmarkRecord
+    val hasChassis = target.chassis != null
+    val isJustBoot = OrderRequirement.JustBoot in order.requirements
+    val checkPower = !isJustBoot && (hasPowerMeter || OrderRequirement.FixPowerShortage in order.requirements)
+    val checkCooling = !isJustBoot && (hasThermalMeter || OrderRequirement.FixCoolingShortage in order.requirements)
+
+    val items = mutableListOf<OrderChecklistItem>()
+    if (!hasChassis) {
+        items += OrderChecklistItem(
+            id = "bench_chassis",
+            label = "将客户主机放回工作台${benchIdx + 1}",
+            discovered = true,
+            completed = false,
+            category = "工位",
+        )
+    }
+
+    val hasExplicitPasteReq = OrderRequirement.ApplyThermalPaste in order.requirements
+    val hasExplicitOsReq = OrderRequirement.ReinstallSystem in order.requirements
+    val hasExplicitPowerReq = OrderRequirement.FixPowerShortage in order.requirements
+    val hasExplicitCoolingReq = OrderRequirement.FixCoolingShortage in order.requirements
+    val explicitPsuSlotReq = order.requirements.any { req ->
+        when (req) {
+            is OrderRequirement.FixLowDurability -> req.slot == ComputerPart.PowerSupply
+            is OrderRequirement.FlexibleReplace -> req.slot == ComputerPart.PowerSupply
+            is OrderRequirement.LimitedUpgrade -> req.slot == ComputerPart.PowerSupply
+            is OrderRequirement.UnlimitedUpgrade -> req.slot == ComputerPart.PowerSupply
+            is OrderRequirement.ReplaceMissingPart -> req.slot == ComputerPart.PowerSupply
+            is OrderRequirement.DowngradePart -> req.slot == ComputerPart.PowerSupply
+            else -> false
+        }
+    }
+    val explicitCoolerSlotReq = order.requirements.any { req ->
+        when (req) {
+            is OrderRequirement.FixLowDurability -> req.slot == ComputerPart.Cooler
+            is OrderRequirement.FlexibleReplace -> req.slot == ComputerPart.Cooler
+            is OrderRequirement.LimitedUpgrade -> req.slot == ComputerPart.Cooler
+            is OrderRequirement.UnlimitedUpgrade -> req.slot == ComputerPart.Cooler
+            is OrderRequirement.ReplaceMissingPart -> req.slot == ComputerPart.Cooler
+            is OrderRequirement.DowngradePart -> req.slot == ComputerPart.Cooler
+            else -> false
+        }
+    }
+
+    var needsConseqPaste = false
+    var conseqPasteDiscovered = false
+    var conseqPasteSwapDone = true
+    var needsConseqOs = false
+    var conseqOsDiscovered = false
+    var conseqOsSwapDone = true
+    var hasUncompletedCoolerReq = false
+
+    fun origRecordFor(slot: ComputerPart): OriginalPartRecord? =
+        snap?.parts?.firstOrNull { it.slot == slot }
+            ?: snap?.parts?.firstOrNull {
+                (slot in ComputerPart.graphicsSlots && it.slot in ComputerPart.graphicsSlots) ||
+                    (slot in ComputerPart.memorySlots && it.slot in ComputerPart.memorySlots) ||
+                    ((slot in ComputerPart.diskSlots || slot == ComputerPart.HardDrive) &&
+                        (it.slot in ComputerPart.diskSlots || it.slot == ComputerPart.HardDrive))
+            }
+
+    for ((idx, req) in order.requirements.withIndex()) {
+        when (req) {
+            OrderRequirement.FixPowerShortage -> {
+                val lowestPsu = Product.entries
+                    .filter { it.category == ShopCategory.Power && it.spec.powerWatts >= target.requiredPowerWatts }
+                    .minByOrNull { it.price }
+                val deliveredPsu = target.parts[ComputerPart.PowerSupply]
+                val done = hasChassis &&
+                    target.suppliedPowerWatts > 0 &&
+                    target.hasEnoughPower &&
+                    deliveredPsu != null &&
+                    deliveredPsu.durability >= 80 &&
+                    (lowestPsu == null || deliveredPsu.product == lowestPsu)
+                val discovered = order.discoveredPower || done
+                val label = if (lowestPsu != null) {
+                    "供电不足：更换最低达标电源 ${lowestPsu.shopName}（整机需 ${target.requiredPowerWatts}W）"
+                } else {
+                    "供电不足：更换满足 ${target.requiredPowerWatts}W 的电源"
+                }
+                items += OrderChecklistItem("req_${idx}_power", label, discovered, done, "供电")
+            }
+            OrderRequirement.FixCoolingShortage -> {
+                val lowestCooler = Product.entries
+                    .filter { it.category == ShopCategory.Cooling && it.coolerWatts >= target.cpuThermalDemandWatts }
+                    .minByOrNull { it.price }
+                val deliveredCooler = target.parts[ComputerPart.Cooler]
+                val done = hasChassis &&
+                    target.coolerCapacityWatts > 0 &&
+                    target.hasEnoughCooling &&
+                    deliveredCooler != null &&
+                    deliveredCooler.durability >= 80 &&
+                    (lowestCooler == null || deliveredCooler.product == lowestCooler)
+                val discovered = order.discoveredCooling || done
+                val label = if (lowestCooler != null) {
+                    "散热不足：更换最低达标散热器 ${lowestCooler.shopName}（CPU 发热 ${target.cpuThermalDemandWatts}W）"
+                } else {
+                    "散热不足：更换满足 ${target.cpuThermalDemandWatts}W 的散热器"
+                }
+                items += OrderChecklistItem("req_${idx}_cooling", label, discovered, done, "散热")
+                needsConseqPaste = true
+                if (!done) {
+                    conseqPasteSwapDone = false
+                    hasUncompletedCoolerReq = true
+                }
+            }
+            is OrderRequirement.FixLowDurability -> {
+                val origRec = origRecordFor(req.slot)
+                val done = hasChassis && target.satisfiesRequirement(req, record, snap)
+                val discovered = (req.slot in order.discoveredSlots) || done
+                val modelNote = origRec?.product?.shopName?.let { "（原 $it）" }.orEmpty()
+                val capNote = when {
+                    req.slot in ComputerPart.memorySlots && snap != null -> "，保持 ${snap.ramTotalGb}GB"
+                    (req.slot in ComputerPart.diskSlots || req.slot == ComputerPart.HardDrive) && snap != null ->
+                        "，保持 ${snap.storageTotalGb / 1000}TB"
+                    else -> ""
+                }
+                val label = "修复或同档换新：${req.slot.label}$modelNote$capNote"
+                items += OrderChecklistItem("req_${idx}_dur_${req.slot.name}", label, discovered, done, "故障")
+                if (req.slot == ComputerPart.Processor || req.slot == ComputerPart.Cooler || req.slot == ComputerPart.Motherboard) {
+                    needsConseqPaste = true
+                    if (!done) conseqPasteSwapDone = false
+                }
+                if (req.slot == ComputerPart.Cooler && !done) hasUncompletedCoolerReq = true
+                if (req.slot in ComputerPart.diskSlots || req.slot == ComputerPart.HardDrive) {
+                    needsConseqOs = true
+                    if (discovered) conseqOsDiscovered = true
+                    if (!done) conseqOsSwapDone = false
+                }
+            }
+            is OrderRequirement.FixLooseContact -> {
+                val done = hasChassis && target.satisfiesRequirement(req, record, snap)
+                val discovered = (req.slot in order.discoveredSlots) || done
+                val label = "重新插牢接触不良部件：${req.slot.label}"
+                items += OrderChecklistItem("req_${idx}_loose_${req.slot.name}", label, discovered, done, "排障")
+            }
+            OrderRequirement.ApplyThermalPaste -> {
+                val done = hasChassis && target.parts[ComputerPart.Processor]?.hasPaste == true
+                val discovered = order.discoveredPaste || done
+                items += OrderChecklistItem("req_${idx}_paste", "为处理器涂抹硅脂", discovered, done, "硅脂")
+            }
+            OrderRequirement.ReinstallSystem -> {
+                val done = hasChassis && target.satisfiesRequirement(req, record, snap)
+                items += OrderChecklistItem("req_${idx}_os", "使用系统 U 盘重装操作系统", discovered = true, completed = done, category = "系统")
+            }
+            is OrderRequirement.DowngradePart -> {
+                val origRec = origRecordFor(req.slot)
+                val wasBroken = origRec?.wasBroken == true
+                val done = hasChassis && target.satisfiesRequirement(req, record, snap)
+                val discovered = if (wasBroken) (req.slot in order.discoveredSlots || done) else true
+                val origName = origRec?.product?.shopName?.let { "原 $it，" }.orEmpty()
+                val label = when {
+                    req.targetProductName.isNotBlank() -> {
+                        val targetName = Product.entries.firstOrNull { it.name == req.targetProductName }?.shopName
+                            ?: req.targetProductName
+                        "降级更换指定型号${req.slot.label}：$targetName"
+                    }
+                    req.minTier > 0 -> "小幅降级：${req.slot.label}（${origName}降 1~3 档）"
+                    else -> "任意降级：${req.slot.label}（${origName}低于原档即可）"
+                }
+                items += OrderChecklistItem("req_${idx}_down_${req.slot.name}", label, discovered, done, "降级")
+                if (req.slot == ComputerPart.Processor) {
+                    needsConseqPaste = true
+                    if (!wasBroken) conseqPasteDiscovered = true
+                    if (!done) conseqPasteSwapDone = false
+                }
+                if (req.slot in ComputerPart.diskSlots || req.slot == ComputerPart.HardDrive) {
+                    needsConseqOs = true
+                    if (!wasBroken || discovered) conseqOsDiscovered = true
+                    if (!done) conseqOsSwapDone = false
+                }
+            }
+            is OrderRequirement.LimitedUpgrade -> {
+                val origRec = origRecordFor(req.slot)
+                val done = hasChassis && target.satisfiesRequirement(req, record, snap)
+                val origName = origRec?.product?.shopName?.let { "原 $it，" }.orEmpty()
+                val capHint = when {
+                    req.slot in ComputerPart.memorySlots && snap != null -> "，容量 ≥ ${snap.ramTotalGb}GB"
+                    (req.slot in ComputerPart.diskSlots || req.slot == ComputerPart.HardDrive) && snap != null ->
+                        "，容量 ≥ ${snap.storageTotalGb / 1000}TB"
+                    else -> ""
+                }
+                val label = "适度升级：${req.slot.label}（${origName}升 1~${req.maxTierOffset} 档$capHint）"
+                items += OrderChecklistItem("req_${idx}_limup_${req.slot.name}", label, discovered = true, completed = done, category = "升级")
+                if (req.slot == ComputerPart.Processor) {
+                    needsConseqPaste = true
+                    conseqPasteDiscovered = true
+                    if (!done) conseqPasteSwapDone = false
+                }
+                if (req.slot in ComputerPart.diskSlots || req.slot == ComputerPart.HardDrive) {
+                    needsConseqOs = true
+                    conseqOsDiscovered = true
+                    if (!done) conseqOsSwapDone = false
+                }
+            }
+            is OrderRequirement.UnlimitedUpgrade -> {
+                val origRec = origRecordFor(req.slot)
+                val done = hasChassis && target.satisfiesRequirement(req, record, snap)
+                val origName = origRec?.product?.shopName?.let { "原 $it，" }.orEmpty()
+                val capHint = when {
+                    req.slot in ComputerPart.memorySlots && snap != null -> "，容量 ≥ ${snap.ramTotalGb}GB"
+                    (req.slot in ComputerPart.diskSlots || req.slot == ComputerPart.HardDrive) && snap != null ->
+                        "，容量 ≥ ${snap.storageTotalGb / 1000}TB"
+                    else -> ""
+                }
+                val label = "高配升级：${req.slot.label}（${origName}高于原档，顶配不限$capHint）"
+                items += OrderChecklistItem("req_${idx}_unlimup_${req.slot.name}", label, discovered = true, completed = done, category = "升级")
+                if (req.slot == ComputerPart.Processor) {
+                    needsConseqPaste = true
+                    conseqPasteDiscovered = true
+                    if (!done) conseqPasteSwapDone = false
+                }
+                if (req.slot in ComputerPart.diskSlots || req.slot == ComputerPart.HardDrive) {
+                    needsConseqOs = true
+                    conseqOsDiscovered = true
+                    if (!done) conseqOsSwapDone = false
+                }
+            }
+            is OrderRequirement.UpgradeRam -> {
+                val done = hasChassis && target.satisfiesRequirement(req, record, snap)
+                val tierModel = req.requiredTier.takeIf { it >= 0 }
+                    ?.let { catalogTiersFor(ShopCategory.Ram).getOrNull(it)?.shopName }
+                val label = if (tierModel != null) {
+                    "同档内存扩容至 ${req.minTotalGb}GB（限同档：$tierModel）"
+                } else {
+                    "内存扩容至 ${req.minTotalGb}GB"
+                }
+                items += OrderChecklistItem("req_${idx}_ram", label, discovered = true, completed = done, category = "扩容")
+            }
+            is OrderRequirement.UpgradeStorage -> {
+                val done = hasChassis && target.satisfiesRequirement(req, record, snap)
+                val tierModel = req.requiredTier.takeIf { it >= 0 }
+                    ?.let { catalogTiersFor(ShopCategory.Drives).getOrNull(it)?.shopName }
+                val label = if (tierModel != null) {
+                    "同档硬盘扩容至 ${req.minTotalGb / 1000}TB（限同档：$tierModel）"
+                } else {
+                    "硬盘扩容至 ${req.minTotalGb / 1000}TB"
+                }
+                items += OrderChecklistItem("req_${idx}_storage", label, discovered = true, completed = done, category = "扩容")
+            }
+            is OrderRequirement.ReplaceMissingPart -> {
+                val done = hasChassis && target.satisfiesRequirement(req, record, snap)
+                val targetProd = req.targetProductName.takeIf { it.isNotBlank() }
+                    ?.let { n -> Product.entries.firstOrNull { it.name == n } }
+                val label = if (targetProd != null) {
+                    "补装指定型号${req.slot.label}：${targetProd.shopName}"
+                } else {
+                    "补装缺失${req.slot.label}（任意型号，耐久 ≥ 80）"
+                }
+                items += OrderChecklistItem("req_${idx}_miss_${req.slot.name}", label, discovered = true, completed = done, category = "补件")
+                if (req.slot == ComputerPart.Cooler) {
+                    needsConseqPaste = true
+                    conseqPasteDiscovered = true
+                    if (!done) {
+                        conseqPasteSwapDone = false
+                        hasUncompletedCoolerReq = true
+                    }
+                }
+                if (req.slot in ComputerPart.diskSlots || req.slot == ComputerPart.HardDrive) {
+                    needsConseqOs = true
+                    conseqOsDiscovered = true
+                    if (!done) conseqOsSwapDone = false
+                }
+            }
+            is OrderRequirement.ChangeCase -> {
+                val done = hasChassis && target.satisfiesRequirement(req, record, snap)
+                val label = "更换机箱为：${OrderPhrasings.caseStyleLabel(req.targetStyle)}机箱"
+                items += OrderChecklistItem("req_${idx}_case", label, discovered = true, completed = done, category = "换壳")
+                needsConseqPaste = true
+                conseqPasteDiscovered = true
+                if (!done) conseqPasteSwapDone = false
+            }
+            is OrderRequirement.ReachBenchmark -> {
+                val done = hasChassis && record != null && record.hasRun && target.satisfiesRequirement(req, record, snap)
+                val label = "虚拟桌面跑分达标：${req.metric.label} ≥ ${req.minScore} 分"
+                items += OrderChecklistItem("req_${idx}_bench_${req.metric.name}", label, discovered = true, completed = done, category = "跑分")
+                if (snap == null) {
+                    needsConseqPaste = true
+                    conseqPasteDiscovered = true
+                    needsConseqOs = true
+                    conseqOsDiscovered = true
+                }
+            }
+            OrderRequirement.CustomBuildAny -> {
+                val gpus = ComputerPart.graphicsSlots.indices.filter(target::graphicsPowered)
+                val allDur80 = target.parts.entries.all { (s, p) -> !s.hasDurability || p.durability >= 80 }
+                val hwReady = hasChassis &&
+                    target.detectedPart(ComputerPart.Motherboard) != null &&
+                    target.detectedPart(ComputerPart.Processor) != null &&
+                    target.detectedPart(ComputerPart.Cooler) != null &&
+                    target.detectedPart(ComputerPart.PowerSupply) != null &&
+                    target.detectedPart(ComputerPart.MotherboardCable) != null &&
+                    ComputerPart.memorySlots.any { target.detectedPart(it) != null } &&
+                    gpus.size == 1 &&
+                    target.availableDisks.isNotEmpty() &&
+                    allDur80
+                items += OrderChecklistItem(
+                    id = "req_${idx}_custom_any",
+                    label = "配齐整机全部硬件（任意档次，仅限单显卡，耐久 ≥ 80）",
+                    discovered = true,
+                    completed = hwReady,
+                    category = "装机",
+                )
+                needsConseqPaste = true
+                conseqPasteDiscovered = true
+                needsConseqOs = true
+                conseqOsDiscovered = true
+            }
+            OrderRequirement.CustomBuildMaxSpec -> {
+                val topCase = catalogTiersFor(ShopCategory.Cases).maxBy { it.price }
+                val topBoard = catalogTiersFor(ShopCategory.Board).maxBy { it.price }
+                val topCpu = catalogTiersFor(ShopCategory.Cpu).maxBy { it.price }
+                val topCooler = catalogTiersFor(ShopCategory.Cooling).maxBy { it.price }
+                val topGpu = catalogTiersFor(ShopCategory.Graphics).maxBy { it.price }
+                val topPsu = catalogTiersFor(ShopCategory.Power).maxBy { it.price }
+                val topRam = catalogTiersFor(ShopCategory.Ram).maxBy { it.price }
+                val topDrive = catalogTiersFor(ShopCategory.Drives).maxBy { it.price }
+                val rams = ComputerPart.memorySlots.mapNotNull(target::detectedPart)
+                val drives = target.availableDisks.mapNotNull { target.parts[it] }
+                val gpus = ComputerPart.graphicsSlots.indices.filter(target::graphicsPowered)
+                    .mapNotNull { target.parts[ComputerPart.graphicsSlots[it]] }
+                items += OrderChecklistItem("req_${idx}_max_case", "顶配机箱：${topCase.shopName}", true, hasChassis && target.chassis == topCase, "装机")
+                items += OrderChecklistItem("req_${idx}_max_board", "顶配主板：${topBoard.shopName}", true, target.detectedPart(ComputerPart.Motherboard)?.let { it.product == topBoard && it.durability >= 80 } == true, "装机")
+                items += OrderChecklistItem("req_${idx}_max_cpu", "顶配处理器：${topCpu.shopName}", true, target.detectedPart(ComputerPart.Processor)?.let { it.product == topCpu && it.durability >= 80 } == true, "装机")
+                items += OrderChecklistItem("req_${idx}_max_cooler", "顶配散热器：${topCooler.shopName}", true, target.detectedPart(ComputerPart.Cooler)?.let { it.product == topCooler && it.durability >= 80 } == true, "装机")
+                items += OrderChecklistItem("req_${idx}_max_gpu", "顶配显卡（单卡）：${topGpu.shopName}", true, gpus.size == 1 && gpus.single().product == topGpu && gpus.single().durability >= 80, "装机")
+                items += OrderChecklistItem("req_${idx}_max_psu", "顶配电源：${topPsu.shopName}", true, target.detectedPart(ComputerPart.PowerSupply)?.let { it.product == topPsu && it.durability >= 80 } == true, "装机")
+                items += OrderChecklistItem("req_${idx}_max_ram", "顶配内存：${topRam.shopName}（1~4 条）", true, rams.isNotEmpty() && rams.all { it.product == topRam && it.durability >= 80 }, "装机")
+                items += OrderChecklistItem("req_${idx}_max_drive", "顶配硬盘：${topDrive.shopName}（1~3 块）", true, drives.isNotEmpty() && drives.all { it.product == topDrive && it.durability >= 80 }, "装机")
+                needsConseqPaste = true
+                conseqPasteDiscovered = true
+                needsConseqOs = true
+                conseqOsDiscovered = true
+            }
+            is OrderRequirement.UpgradeGpu -> {
+                val done = hasChassis && target.satisfiesRequirement(req, record, snap)
+                items += OrderChecklistItem("req_${idx}_ugpu", "升级显卡至 ${req.minLabel} 或更高", true, done, "升级")
+            }
+            is OrderRequirement.UpgradeCpu -> {
+                val done = hasChassis && target.satisfiesRequirement(req, record, snap)
+                items += OrderChecklistItem("req_${idx}_ucpu", "升级处理器至 ${req.hintLabel} 或更高", true, done, "升级")
+                needsConseqPaste = true
+                conseqPasteDiscovered = true
+                if (!done) conseqPasteSwapDone = false
+            }
+            is OrderRequirement.FlexibleReplace -> {
+                val done = hasChassis && target.satisfiesRequirement(req, record, snap)
+                items += OrderChecklistItem("req_${idx}_flex_${req.slot.name}", "更换${req.slot.label}（平级至高 ${req.maxTierOffset} 档）", true, done, "更换")
+            }
+            OrderRequirement.JustBoot -> {
+                val done = hasChassis && target.satisfiesRequirement(req, record, snap)
+                items += OrderChecklistItem("req_${idx}_boot", "修复至可正常开机进入桌面", true, done, "排障")
+            }
+        }
+    }
+
+    // Consequential Power Shortage (triggered by upgrading parts or inadequate custom build PSU)
+    val showConseqPower = hasChassis && checkPower && !hasExplicitPowerReq && !explicitPsuSlotReq && (
+        if (snap != null) {
+            (target.suppliedPowerWatts > 0 && !target.hasEnoughPower) ||
+                (snap.psuWatts > 0 && target.requiredPowerWatts > snap.psuWatts)
+        } else {
+            target.suppliedPowerWatts > 0 && !target.hasEnoughPower
+        }
+        )
+    if (showConseqPower) {
+        val lowestPsu = Product.entries
+            .filter { it.category == ShopCategory.Power && it.spec.powerWatts >= target.requiredPowerWatts }
+            .minByOrNull { it.price }
+        val deliveredPsu = target.parts[ComputerPart.PowerSupply]
+        val done = if (snap != null) {
+            target.suppliedPowerWatts > 0 &&
+                target.hasEnoughPower &&
+                deliveredPsu != null &&
+                deliveredPsu.durability >= 80 &&
+                (lowestPsu == null || deliveredPsu.product == lowestPsu)
+        } else {
+            target.suppliedPowerWatts > 0 && target.hasEnoughPower
+        }
+        val discovered = order.discoveredPower || done
+        val label = if (snap != null && lowestPsu != null) {
+            "供电补强：更换最低达标电源 ${lowestPsu.shopName}（整机需 ${target.requiredPowerWatts}W）"
+        } else {
+            "供电不足：更换更高瓦数电源（整机需 ${target.requiredPowerWatts}W，当前 ${target.suppliedPowerWatts}W）"
+        }
+        items += OrderChecklistItem("conseq_power", label, discovered, done, "供电")
+    }
+
+    // Consequential Cooling Shortage (triggered by upgrading CPU or inadequate custom build Cooler)
+    val showConseqCooling = hasChassis && checkCooling && !hasExplicitCoolingReq && !explicitCoolerSlotReq && (
+        if (snap != null) {
+            (target.coolerCapacityWatts > 0 && !target.hasEnoughCooling) ||
+                (snap.coolerWatts > 0 && target.cpuThermalDemandWatts > snap.coolerWatts)
+        } else {
+            target.coolerCapacityWatts > 0 && !target.hasEnoughCooling
+        }
+        )
+    if (showConseqCooling) {
+        val lowestCooler = Product.entries
+            .filter { it.category == ShopCategory.Cooling && it.coolerWatts >= target.cpuThermalDemandWatts }
+            .minByOrNull { it.price }
+        val deliveredCooler = target.parts[ComputerPart.Cooler]
+        val done = if (snap != null) {
+            target.coolerCapacityWatts > 0 &&
+                target.hasEnoughCooling &&
+                deliveredCooler != null &&
+                deliveredCooler.durability >= 80 &&
+                (lowestCooler == null || deliveredCooler.product == lowestCooler)
+        } else {
+            target.coolerCapacityWatts > 0 && target.hasEnoughCooling
+        }
+        val discovered = order.discoveredCooling || done
+        val label = if (snap != null && lowestCooler != null) {
+            "散热补强：更换最低达标散热器 ${lowestCooler.shopName}（CPU 发热 ${target.cpuThermalDemandWatts}W）"
+        } else {
+            "散热不足：更换更高解热散热器（CPU 发热 ${target.cpuThermalDemandWatts}W，当前 ${target.coolerCapacityWatts}W）"
+        }
+        items += OrderChecklistItem("conseq_cooling", label, discovered, done, "散热")
+        needsConseqPaste = true
+        if (!done) {
+            conseqPasteSwapDone = false
+            hasUncompletedCoolerReq = true
+        }
+    }
+
+    // Consequential / Dynamic Thermal Paste row (always live: un-greens immediately if Cooler is removed!)
+    if (!hasExplicitPasteReq) {
+        val cpuPresentAndDry = hasChassis && target.parts[ComputerPart.Processor]?.let { !it.hasPaste } == true
+        if (cpuPresentAndDry) {
+            needsConseqPaste = true
+            conseqPasteDiscovered = true
+        }
+        if (needsConseqPaste) {
+            val pasteDone = hasChassis && conseqPasteSwapDone && target.parts[ComputerPart.Processor]?.hasPaste == true
+            val pasteDiscovered = conseqPasteDiscovered || order.discoveredPaste || pasteDone
+            items += OrderChecklistItem("conseq_paste", "为处理器涂抹硅脂", pasteDiscovered, pasteDone, "硅脂")
+        }
+    }
+
+    // Consequential / Dynamic OS Install row (always live: un-greens immediately if swapped to a Blank disk!)
+    if (!hasExplicitOsReq) {
+        val blankDriveMounted = hasChassis && target.availableDisks.isNotEmpty() && target.bootDisk == null
+        if (blankDriveMounted) {
+            needsConseqOs = true
+            conseqOsDiscovered = true
+        }
+        if (needsConseqOs) {
+            val osDone = hasChassis && conseqOsSwapDone && target.bootDisk != null
+            val osDiscovered = conseqOsDiscovered || osDone
+            val osLabel = if (snap == null) "使用系统 U 盘安装操作系统" else "确保系统盘已安装操作系统"
+            items += OrderChecklistItem("conseq_os", osLabel, osDiscovered, osDone, "系统")
+        }
+    }
+
+    // Dynamic single-GPU guard and missing-cooler guard (never spoil hidden faults)
+    if (hasChassis) {
+        val gpuCount = ComputerPart.graphicsSlots.count { target.parts[it] != null }
+        if (gpuCount > 1) {
+            items += OrderChecklistItem("guard_gpu_count", "拆下多余显卡（客户订单仅支持单卡）", true, false, "异常")
+        }
+        if (snap != null && target.parts[ComputerPart.Cooler] == null && !hasUncompletedCoolerReq) {
+            items += OrderChecklistItem("guard_cooler_missing", "装回处理器散热器", true, false, "装机")
+        }
+    }
+
+    // Standard completion rows: side panel + screws, and boot verification
+    val looseScrews = hasChassis && target.assembly.installed.any {
+        target.assembly.screwsRemaining(it) < it.screws.size
+    }
+    val panelAndScrewsDone = hasChassis && target.assembly.isInstalled(ComputerPart.SidePanel) && !looseScrews
+    items += OrderChecklistItem("final_panel_screws", "装回机箱侧板并拧紧全部螺丝", true, panelAndScrewsDone, "收尾")
+    items += OrderChecklistItem("final_boot_verify", "完成一次「开机检测」并成功进入桌面", true, hasChassis && target.bootVerified, "验机")
+
+    // Final invariant guarantee: if every row so far is discovered & completed, verify evaluateOrder()
+    // so the checklist can NEVER show 100% green when submission would still be rejected (e.g., unrelated
+    // part downgraded, missing cable, or worn part swapped into a healthy slot).
+    if (items.all { it.discovered && it.completed }) {
+        val eval = evaluateOrder(orderId)
+        if (!eval.passed) {
+            items += OrderChecklistItem("final_eval_blocker", eval.feedback, true, false, "异常")
+        }
+    }
+    return items
 }
 
 internal fun RepairSession.submitOrder(

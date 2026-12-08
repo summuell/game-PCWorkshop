@@ -422,7 +422,7 @@ internal data class RepairSession(
         } else remaining
         val nextAssembly = assembly.remove(part)
         val clearVerification = part != ComputerPart.SidePanel
-        return updateBench(activeBenchIndex) {
+        val updated = updateBench(activeBenchIndex) {
             it.copy(
                 assembly = nextAssembly,
                 parts = nextParts,
@@ -432,6 +432,12 @@ internal data class RepairSession(
         }.copy(
             inventory = listOf(newItem(part.compatibleSlots.first(), instance.copy(looseContact = false))) + inventory,
         )
+        val orderOwner = currentBench.ownership as? BenchOwnership.Order
+        return if (orderOwner != null && part != ComputerPart.SidePanel) {
+            updated.recordOrderPartRemoved(orderOwner.orderId, part)
+        } else {
+            updated
+        }
     }
 
     fun storeComputer(): RepairSession {
@@ -653,9 +659,11 @@ internal data class RepairSession(
         val cpu = parts[slot] ?: return this
         if (!assembly.isVisible(slot) || cpu.hasPaste) return this
         val nextParts = parts + (slot to cpu.copy(hasPaste = true))
-        return updateBench(activeBenchIndex) {
+        val updated = updateBench(activeBenchIndex) {
             it.copy(parts = nextParts, bootVerified = false, benchmarkRecord = null)
         }
+        val orderOwner = currentBench.ownership as? BenchOwnership.Order
+        return if (orderOwner != null) updated.recordOrderPasteTouched(orderOwner.orderId) else updated
     }
 
     val thermalShutdownMillis: Long?

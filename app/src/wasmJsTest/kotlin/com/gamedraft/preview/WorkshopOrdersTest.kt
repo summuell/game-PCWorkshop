@@ -1337,4 +1337,180 @@ class WorkshopOrdersTest {
             }
         }
     }
+
+    @Test
+    fun orderChecklistTracksDiscoveryLiveRegressionAndMatchesEvaluateOrder() {
+        // 1. Broken CPU order: both CPU fault and consequential paste start as "？？？"
+        val cpuBrokenParts = mapOf(
+            ComputerPart.Chassis to Product.Frame4000D.newPart().copy(instanceId = 7101L),
+            ComputerPart.SidePanel to Product.Frame4000D.newPart().copy(instanceId = 7102L),
+            ComputerPart.Motherboard to Product.RogZ790A.newPart().copy(durability = 90, instanceId = 7103L),
+            ComputerPart.Processor to Product.I5_13600KF.newPart().copy(durability = 18, hasPaste = true, instanceId = 7104L),
+            ComputerPart.Cooler to Product.CoolerAx120.newPart().copy(durability = 90, instanceId = 7105L),
+            ComputerPart.MemoryLeft to Product.HynixDdr5_16G_5600.newPart().copy(durability = 90, instanceId = 7106L),
+            ComputerPart.SolidStateDrive to Product.Samsung990Evo_1T.newPart().copy(durability = 90, system = DiskSystem.Original, instanceId = 7107L),
+            ComputerPart.PowerSupply to Product.Psu650Gold.newPart().copy(durability = 90, instanceId = 7108L),
+            ComputerPart.GraphicsCard to Product.Rtx4060.newPart().copy(durability = 90, instanceId = 7109L),
+            ComputerPart.MotherboardCable to Product.BoardLead.newPart().copy(instanceId = 7110L),
+            ComputerPart.GraphicsCable to Product.VideoLead.newPart().copy(instanceId = 7111L),
+        )
+        val cpuOrder = WorkshopOrder(
+            id = 7100,
+            difficulty = OrderDifficulty.Easy,
+            kind = OrderKind.RepairOrUpgrade,
+            customerName = "程序员阿K",
+            title = "主机自检异常",
+            description = "开机故障灯常亮黑屏。",
+            requirements = listOf(OrderRequirement.FixLowDurability(ComputerPart.Processor)),
+            customerBuild = StoredComputer(ComputerAssembly(cpuBrokenParts.keys), cpuBrokenParts, ComputerPart.SolidStateDrive),
+            originalSnapshot = OriginalBuildSnapshot.fromParts(cpuBrokenParts),
+        )
+        var s = RepairSession(balance = 10_000, pasteUsesRemaining = 5, availableOrders = listOf(cpuOrder))
+            .acceptOrder(7100, 0)
+
+        val initList = s.buildOrderChecklist(7100)
+        val cpuRow0 = assertNotNull(initList.firstOrNull { it.id.contains("dur_Processor") })
+        val pasteRow0 = assertNotNull(initList.firstOrNull { it.id == "conseq_paste" })
+        assertFalse(cpuRow0.discovered)
+        assertEquals("？？？", cpuRow0.displayText)
+        assertFalse(pasteRow0.discovered)
+        assertEquals("？？？", pasteRow0.displayText)
+        assertFalse(s.evaluateOrder(7100).passed)
+
+        // Loosen & remove SidePanel and Cooler -> paste row reveals, CPU row still "？？？"
+        for (i in ComputerPart.SidePanel.screws.indices) s = s.turnScrew(ComputerPart.SidePanel, i, ScrewAction.Loosen)
+        s = s.remove(ComputerPart.SidePanel)
+        for (i in ComputerPart.Cooler.screws.indices) s = s.turnScrew(ComputerPart.Cooler, i, ScrewAction.Loosen)
+        s = s.remove(ComputerPart.Cooler)
+        val afterCoolerRemove = s.buildOrderChecklist(7100)
+        assertFalse(afterCoolerRemove.first { it.id.contains("dur_Processor") }.discovered)
+        assertTrue(afterCoolerRemove.first { it.id == "conseq_paste" }.discovered)
+        assertFalse(afterCoolerRemove.first { it.id == "conseq_paste" }.completed)
+
+        // Remove broken CPU -> CPU row reveals; save/restore preserves discovery
+        s = s.remove(ComputerPart.Processor)
+        val restored = RepairSession.restore(s.save())
+        val afterCpuRemove = restored.buildOrderChecklist(7100)
+        assertTrue(afterCpuRemove.first { it.id.contains("dur_Processor") }.discovered)
+        assertTrue("处理器" in afterCpuRemove.first { it.id.contains("dur_Processor") }.displayText)
+        assertTrue(afterCpuRemove.first { it.id == "conseq_paste" }.discovered)
+
+        // Buy & install new I5_13600KF -> CPU row green, paste still pending; apply paste -> paste green!
+        s = s.buy(Product.I5_13600KF)
+        val newCpuItem = s.inventory.first { it.part.product == Product.I5_13600KF && it.part.durability == 100 }
+        s = s.install(newCpuItem.id, ComputerPart.Processor)
+        assertTrue(s.buildOrderChecklist(7100).first { it.id.contains("dur_Processor") }.completed)
+        assertFalse(s.buildOrderChecklist(7100).first { it.id == "conseq_paste" }.completed)
+
+        s = s.usePasteOnMountedCpu()
+        assertTrue(s.buildOrderChecklist(7100).first { it.id == "conseq_paste" }.completed)
+        // Cooler still missing -> checklist not 100% green and evaluateOrder fails!
+        assertFalse(s.buildOrderChecklist(7100).all { it.discovered && it.completed })
+        assertFalse(s.evaluateOrder(7100).passed)
+
+        // Reinstall Cooler, tighten screws, reinstall SidePanel, tighten screws, verify boot -> ALL green & evaluateOrder passes!
+        val coolerItem = s.inventory.first { it.type == ComputerPart.Cooler }
+        s = s.install(coolerItem.id, ComputerPart.Cooler)
+        for (i in ComputerPart.Cooler.screws.indices) s = s.turnScrew(ComputerPart.Cooler, i, ScrewAction.Tighten)
+        val panelItem = s.inventory.first { it.type == ComputerPart.SidePanel }
+        s = s.install(panelItem.id, ComputerPart.SidePanel)
+        for (i in ComputerPart.SidePanel.screws.indices) s = s.turnScrew(ComputerPart.SidePanel, i, ScrewAction.Tighten)
+        s = s.markBootVerified()
+        val allGreenList = s.buildOrderChecklist(7100)
+        assertTrue(allGreenList.all { it.discovered && it.completed }, "Expected all green, got: $allGreenList")
+        assertTrue(s.evaluateOrder(7100).passed, s.evaluateOrder(7100).feedback)
+
+        // Regression: removing Cooler again wipes paste -> paste row & boot row un-green immediately!
+        for (i in ComputerPart.SidePanel.screws.indices) s = s.turnScrew(ComputerPart.SidePanel, i, ScrewAction.Loosen)
+        s = s.remove(ComputerPart.SidePanel)
+        for (i in ComputerPart.Cooler.screws.indices) s = s.turnScrew(ComputerPart.Cooler, i, ScrewAction.Loosen)
+        s = s.remove(ComputerPart.Cooler)
+        val afterRegression = s.buildOrderChecklist(7100)
+        assertFalse(afterRegression.first { it.id == "conseq_paste" }.completed)
+        assertFalse(afterRegression.first { it.id == "final_boot_verify" }.completed)
+        assertFalse(s.evaluateOrder(7100).passed)
+
+        // 2. Consequential Power Shortage on GPU Upgrade + live un-greening when upgraded further
+        val gpuBaseParts = cpuBrokenParts +
+            (ComputerPart.Processor to Product.I7_13700K.newPart().copy(durability = 90, hasPaste = true, instanceId = 7204L)) +
+            (ComputerPart.Cooler to Product.CoolerAk620.newPart().copy(durability = 90, instanceId = 7205L)) +
+            (ComputerPart.PowerSupply to Product.Psu500Bronze.newPart().copy(durability = 90, instanceId = 7208L)) +
+            (ComputerPart.GraphicsCard to Product.Rx7700Xt.newPart().copy(durability = 90, instanceId = 7209L)) // 210+245+9=464W <= 500W
+        val gpuUpOrder = WorkshopOrder(
+            id = 7200,
+            difficulty = OrderDifficulty.Easy,
+            kind = OrderKind.RepairOrUpgrade,
+            customerName = "主播小七",
+            title = "高配升级 · 显卡",
+            description = "预算敞开花升级显卡。",
+            requirements = listOf(OrderRequirement.UnlimitedUpgrade(ComputerPart.GraphicsCard, productTierIndex(Product.Rx7700Xt))),
+            customerBuild = StoredComputer(ComputerAssembly(gpuBaseParts.keys), gpuBaseParts, ComputerPart.SolidStateDrive),
+            originalSnapshot = OriginalBuildSnapshot.fromParts(gpuBaseParts),
+        )
+        var p = RepairSession(balance = 50_000, powerMeterLevel = 1, thermalMeterLevel = 1, availableOrders = listOf(gpuUpOrder))
+            .acceptOrder(7200, 0)
+        // Before upgrade: no power shortage row
+        assertNull(p.buildOrderChecklist(7200).firstOrNull { it.id == "conseq_power" })
+        // Upgrade GPU to RTX 4070 Ti (285W -> 210+285+9=504W > 500W!) -> conseq_power appears as "？？？"
+        p = p.updateBench(0) { it.copy(parts = it.parts + (ComputerPart.GraphicsCard to Product.RogRtx4070TiWhite.newPart())) }
+        val powerUnknown = assertNotNull(p.buildOrderChecklist(7200).firstOrNull { it.id == "conseq_power" })
+        assertFalse(powerUnknown.discovered)
+        assertEquals("？？？", powerUnknown.displayText)
+        // Run PowerMeter -> reveals exact lowest qualifying PSU (Psu650Gold)
+        p = p.markPowerMeterChecked(0)
+        val powerRevealed = assertNotNull(p.buildOrderChecklist(7200).firstOrNull { it.id == "conseq_power" })
+        assertTrue(powerRevealed.discovered)
+        assertTrue(Product.Psu650Gold.shopName in powerRevealed.displayText)
+        assertFalse(powerRevealed.completed)
+        // Install Psu650Gold -> turns green!
+        p = p.updateBench(0) { it.copy(parts = it.parts + (ComputerPart.PowerSupply to Product.Psu650Gold.newPart())) }
+        assertTrue(p.buildOrderChecklist(7200).first { it.id == "conseq_power" }.completed)
+        // Upgrade GPU further to RTX 5090 (575W -> 794W > 650W!) -> conseq_power IMMEDIATELY un-greens and updates to Focus850White!
+        p = p.updateBench(0) { it.copy(parts = it.parts + (ComputerPart.GraphicsCard to Product.Rtx5090.newPart())) }
+        val powerRegressed = p.buildOrderChecklist(7200).first { it.id == "conseq_power" }
+        assertFalse(powerRegressed.completed)
+        assertTrue(Product.Focus850White.shopName in powerRegressed.displayText)
+
+        // 3. Broken Disk + OS reinstall + live un-greening when swapped to Blank drive again
+        val diskBrokenParts = cpuBrokenParts +
+            (ComputerPart.Processor to Product.I5_13600KF.newPart().copy(durability = 90, hasPaste = true, instanceId = 7304L)) +
+            (ComputerPart.SolidStateDrive to Product.Samsung990Evo_1T.newPart().copy(durability = 10, system = DiskSystem.Original, instanceId = 7307L))
+        val diskOrder = WorkshopOrder(
+            id = 7300,
+            difficulty = OrderDifficulty.Easy,
+            kind = OrderKind.RepairOrUpgrade,
+            customerName = "剪辑师大刘",
+            title = "无法进入系统检修",
+            description = "开机提示找不到启动设备。",
+            requirements = listOf(OrderRequirement.FixLowDurability(ComputerPart.SolidStateDrive)),
+            customerBuild = StoredComputer(ComputerAssembly(diskBrokenParts.keys), diskBrokenParts, ComputerPart.SolidStateDrive),
+            originalSnapshot = OriginalBuildSnapshot.fromParts(diskBrokenParts),
+        )
+        var d = RepairSession(balance = 10_000, hasSystemUsb = true, availableOrders = listOf(diskOrder))
+            .acceptOrder(7300, 0)
+        // Both disk fault & OS reinstall start as "？？？"
+        assertFalse(d.buildOrderChecklist(7300).first { it.id.contains("dur_SolidStateDrive") }.discovered)
+        assertFalse(d.buildOrderChecklist(7300).first { it.id == "conseq_os" }.discovered)
+        // Remove broken disk -> BOTH reveal!
+        for (i in ComputerPart.SidePanel.screws.indices) d = d.turnScrew(ComputerPart.SidePanel, i, ScrewAction.Loosen)
+        d = d.remove(ComputerPart.SidePanel)
+        for (i in ComputerPart.SolidStateDrive.screws.indices) d = d.turnScrew(ComputerPart.SolidStateDrive, i, ScrewAction.Loosen)
+        d = d.remove(ComputerPart.SolidStateDrive)
+        assertTrue(d.buildOrderChecklist(7300).first { it.id.contains("dur_SolidStateDrive") }.discovered)
+        assertTrue(d.buildOrderChecklist(7300).first { it.id == "conseq_os" }.discovered)
+        // Install blank same-tier NVMe -> disk green, OS pending; install OS -> OS green!
+        d = d.updateBench(0) {
+            val next = it.parts + (ComputerPart.SolidStateDrive to Product.Samsung990Evo_1T.newPart().copy(system = DiskSystem.Blank))
+            it.copy(assembly = ComputerAssembly(next.keys), parts = next, preferredDisk = ComputerPart.SolidStateDrive)
+        }
+        assertTrue(d.buildOrderChecklist(7300).first { it.id.contains("dur_SolidStateDrive") }.completed)
+        assertFalse(d.buildOrderChecklist(7300).first { it.id == "conseq_os" }.completed)
+        d = d.finishInstallation(ComputerPart.SolidStateDrive, 0)
+        assertTrue(d.buildOrderChecklist(7300).first { it.id == "conseq_os" }.completed)
+        // Regression: swap back to another Blank drive -> OS row immediately un-greens!
+        d = d.updateBench(0) {
+            it.copy(parts = it.parts + (ComputerPart.SolidStateDrive to Product.Samsung990Evo_1T.newPart().copy(system = DiskSystem.Blank)))
+        }
+        assertFalse(d.buildOrderChecklist(7300).first { it.id == "conseq_os" }.completed)
+    }
 }

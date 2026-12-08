@@ -507,6 +507,8 @@ private fun WorkbenchScreen(
                 activeStation = station,
                 onSelectStation = { station = it },
                 onOpenTablet = onOpenTablet,
+                onPowerMeterChecked = { session = session.markPowerMeterChecked() },
+                onThermalMeterChecked = { session = session.markThermalMeterChecked() },
             )
             return
         }

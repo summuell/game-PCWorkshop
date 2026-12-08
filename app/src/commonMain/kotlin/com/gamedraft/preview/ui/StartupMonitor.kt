@@ -222,6 +222,8 @@ internal fun StartupMonitor(
     activeStation: WorkshopStation,
     onSelectStation: (WorkshopStation) -> Unit,
     onOpenTablet: () -> Unit,
+    onPowerMeterChecked: () -> Unit = {},
+    onThermalMeterChecked: () -> Unit = {},
 ) {
     val hasChassis = session.chassis != null
     var activePopup by remember(power, power.powered) {
@@ -338,7 +340,18 @@ internal fun StartupMonitor(
         }
         val popup = activePopup
         if (popup != null && power.powered) {
-            MeterPopupDialog(popup, session, paused) { activePopup = null }
+            MeterPopupDialog(
+                popup = popup,
+                session = session,
+                paused = paused,
+                onScanComplete = {
+                    when (popup) {
+                        MeterPopup.Power -> onPowerMeterChecked()
+                        MeterPopup.Thermal -> onThermalMeterChecked()
+                    }
+                },
+                onDismiss = { activePopup = null },
+            )
         }
     }
 }
@@ -355,7 +368,13 @@ private data class MeterReading(
 )
 
 @Composable
-private fun MeterPopupDialog(popup: MeterPopup, session: RepairSession, paused: Boolean, onDismiss: () -> Unit) {
+private fun MeterPopupDialog(
+    popup: MeterPopup,
+    session: RepairSession,
+    paused: Boolean,
+    onScanComplete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     val reading = when (popup) {
         MeterPopup.Power -> {
             val req = session.requiredPowerWatts
@@ -389,6 +408,7 @@ private fun MeterPopupDialog(popup: MeterPopup, session: RepairSession, paused: 
         }
     }
     val pausedState = rememberUpdatedState(paused)
+    val notifyScanComplete by rememberUpdatedState(onScanComplete)
     var progress by remember(popup, reading.durationMillis) { mutableStateOf(0f) }
     LaunchedEffect(popup, reading.durationMillis) {
         val steps = 20
@@ -397,6 +417,7 @@ private fun MeterPopupDialog(popup: MeterPopup, session: RepairSession, paused: 
             gameDelay(stepDelay, pausedState)
             progress = i / steps.toFloat()
         }
+        notifyScanComplete()
     }
     val done = progress >= 1f
     val ok = reading.enough
