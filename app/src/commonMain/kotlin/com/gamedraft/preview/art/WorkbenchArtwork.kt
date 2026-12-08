@@ -465,6 +465,7 @@ internal fun WorkbenchScene(
     onEndHold: (WorkbenchPress, Boolean) -> Unit,
     onAccessibleHold: (WorkbenchHold) -> Boolean,
     modifier: Modifier = Modifier,
+    leftInset: androidx.compose.ui.unit.Dp = 0.dp,
 ) {
     val chassis = parts[ComputerPart.Chassis]?.product
     val visibleParts = ComputerPart.entries.filter { assembly.isVisible(it) }
@@ -472,10 +473,14 @@ internal fun WorkbenchScene(
         ComputerPart.entries.filter { assembly.isVisible(it, throughPanel = true) }
     } else visibleParts
 
-    BoxWithConstraints(modifier.clipToBounds(), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(modifier.clipToBounds(), contentAlignment = Alignment.TopStart) {
         val aspectRatio = WorkbenchHeight.toFloat() / ArtworkWidth
-        val sceneWidth = minOf(maxWidth, maxHeight * aspectRatio)
+        val safeInset = leftInset.coerceIn(0.dp, (maxWidth - 1.dp).coerceAtLeast(0.dp))
+        val availableWidth = (maxWidth - safeInset).coerceAtLeast(1.dp)
+        val sceneWidth = minOf(availableWidth, maxHeight * aspectRatio)
         val sceneHeight = sceneWidth / aspectRatio
+        val sceneOffsetX = safeInset + (availableWidth - sceneWidth) / 2
+        val sceneOffsetY = (maxHeight - sceneHeight) / 2
 
         // The mat fills the work area. Hardware and its touch targets keep their original proportions.
         Canvas(Modifier.matchParentSize()) {
@@ -498,7 +503,7 @@ internal fun WorkbenchScene(
             )
 
         Box(
-            Modifier.size(sceneWidth, sceneHeight).clipToBounds(),
+            Modifier.offset(x = sceneOffsetX, y = sceneOffsetY).size(sceneWidth, sceneHeight).clipToBounds(),
         ) {
             Canvas(Modifier.matchParentSize()) {
                 val scale = size.height / ArtworkWidth
@@ -627,6 +632,7 @@ internal fun placementSlot(
     workbench: LayoutCoordinates?,
     mat: LayoutCoordinates?,
     position: Offset,
+    leftInsetPx: Float = 0f,
 ): ComputerPart? {
     if (workbench == null || !workbench.isAttached || mat == null || !mat.isAttached || slots.isEmpty()) return null
     val point = mat.localPositionOf(workbench, position)
@@ -634,8 +640,10 @@ internal fun placementSlot(
     val height = mat.size.height.toFloat()
     if (point.x < 0f || point.x >= width || point.y < 0f || point.y >= height) return null
     if (ComputerPart.Chassis in slots) return ComputerPart.Chassis
-    val scale = minOf(width / WorkbenchHeight, height / ArtworkWidth)
-    val left = (width - WorkbenchHeight * scale) / 2f
+    val safeInset = leftInsetPx.coerceIn(0f, (width - 1f).coerceAtLeast(0f))
+    val availWidth = (width - safeInset).coerceAtLeast(1f)
+    val scale = minOf(availWidth / WorkbenchHeight, height / ArtworkWidth)
+    val left = safeInset + (availWidth - WorkbenchHeight * scale) / 2f
     val top = (height - ArtworkWidth * scale) / 2f
     val artPoint = Offset((point.y - top) / scale, WorkbenchTop + WorkbenchHeight - (point.x - left) / scale)
     slots.firstOrNull { placementArea(it, board).contains(artPoint) }?.let { return it }

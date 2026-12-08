@@ -63,9 +63,14 @@ internal fun WorkshopTablet(
     var selectedActiveOrderId by rememberSaveable { mutableStateOf<Int?>(null) }
     var pendingAbandonOrderId by remember { mutableStateOf<Int?>(null) }
     var orderFilter by rememberSaveable { mutableStateOf<OrderDifficulty?>(null) }
-    LaunchedEffect(page) {
+    LaunchedEffect(page, session.activeBenchIndex) {
         if (page == TabletPage.Orders) {
             session = session.ensureOrderBoard()
+        } else if (page == TabletPage.ActiveOrders) {
+            val benchOrder = session.activeOrders.firstOrNull { it.assignedBenchIndex == session.activeBenchIndex }
+            if (benchOrder != null) {
+                selectedActiveOrderId = benchOrder.id
+            }
         }
     }
     val artwork = loadWorkbenchArtwork()

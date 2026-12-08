@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -131,6 +132,8 @@ private val ToolSlotSize = 56.dp
 private val ToolGap = 8.dp
 private val RailPadding = 8.dp
 private val TabletButtonWidth = 42.dp
+private val WorkbenchOrderSidebarWidth = 172.dp
+private val WorkbenchSceneLeftInset = 152.dp
 private enum class BenchTool { Driver, Paste }
 private enum class ScrewdriverMode { Install, Remove }
 internal enum class WorkshopStation(val label: String) {
@@ -191,6 +194,11 @@ internal fun WorkshopGame(
                                 tabletOpen = tabletOpen,
                                 onOpenTablet = {
                                     menuOpen = false
+                                    tabletOpen = true
+                                },
+                                onOpenTabletPage = { targetPage ->
+                                    menuOpen = false
+                                    tabletPage = targetPage
                                     tabletOpen = true
                                 },
                             )
@@ -357,10 +365,12 @@ private fun WorkbenchScreen(
     paused: Boolean,
     tabletOpen: Boolean,
     onOpenTablet: () -> Unit,
+    onOpenTabletPage: (TabletPage) -> Unit,
 ) {
     val artwork = loadWorkbenchArtwork()
     var session by sessionState
     var station by remember { mutableStateOf(WorkshopStation.Workbench) }
+    val sceneLeftInsetPx = with(androidx.compose.ui.platform.LocalDensity.current) { WorkbenchSceneLeftInset.toPx() }
     // Inventory cells survive tablet/menu transitions and can retain their press callback.
     val acceptsWorkbenchInput by rememberUpdatedState(!paused && !tabletOpen && station == WorkshopStation.Workbench)
     val benchPowers = remember { mutableMapOf<Int, ComputerPower>() }
@@ -425,7 +435,9 @@ private fun WorkbenchScreen(
     val placementSlots = placementItem?.let { item ->
         item.type.compatibleSlots.filter { session.canInstall(item, it) }
     }.orEmpty()
-    val hoveredSlot = currentDrag?.let { placementSlot(placementSlots, BoardGeometry[session.boardLayout], workbench, mat, it.position) }
+    val hoveredSlot = currentDrag?.let {
+        placementSlot(placementSlots, BoardGeometry[session.boardLayout], workbench, mat, it.position, sceneLeftInsetPx)
+    }
 
     fun selectPart(part: ComputerPart) {
         selectedItemId = null
@@ -491,7 +503,7 @@ private fun WorkbenchScreen(
             return
         }
         val available = item.type.compatibleSlots.filter { session.canInstall(item, it) }
-        val slot = placementSlot(available, BoardGeometry[session.boardLayout], workbench, mat, point) ?: return
+        val slot = placementSlot(available, BoardGeometry[session.boardLayout], workbench, mat, point, sceneLeftInsetPx) ?: return
         session = session.install(item.id, slot)
         benchNotice = null
         selectedItemId = null
@@ -569,7 +581,8 @@ private fun WorkbenchScreen(
     ) {
         Row(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxSize().onGloballyPositioned { mat = it }) {
-                if (artwork.ready) WorkbenchScene(artwork, assembly, session.parts, BoardGeometry[session.boardLayout], selection, placementSlots,
+                if (artwork.ready) WorkbenchScene(
+                    artwork, assembly, session.parts, BoardGeometry[session.boardLayout], selection, placementSlots,
                     driverAction, session.screwdriver.holdMillis, tool == BenchTool.Paste && session.pasteUsesRemaining > 0,
                     session.parts[ComputerPart.Processor]?.hasPaste == true,
                     { session = session.usePasteOnMountedCpu() }, hoveredSlot,
@@ -577,7 +590,19 @@ private fun WorkbenchScreen(
                     { target, id -> beginHold(target, id) },
                     { gesture, finished -> endHold(gesture, finished) },
                     { target -> performHold(target) },
-                    Modifier.fillMaxSize())
+                    Modifier.fillMaxSize(),
+                    leftInset = WorkbenchSceneLeftInset,
+                )
+                WorkbenchOrderSidebar(
+                    session = session,
+                    onOpenOrderDetail = { onOpenTabletPage(TabletPage.ActiveOrders) },
+                    onOpenOrderBoard = { onOpenTabletPage(TabletPage.Orders) },
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 8.dp, top = 46.dp, bottom = 54.dp)
+                        .width(WorkbenchOrderSidebarWidth)
+                        .fillMaxHeight(),
+                )
                 if (hasMachine) {
                     GameButton("收纳机箱", {
                         session = session.storeComputer()
@@ -1179,4 +1204,194 @@ internal fun GameText(
             textDecoration = textDecoration,
         ),
     )
+}
+
+@Composable
+private fun WorkbenchOrderSidebar(
+    session: RepairSession,
+    onOpenOrderDetail: () -> Unit,
+    onOpenOrderBoard: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val activeBench = session.currentBench
+    val benchOrder = session.activeOrders.firstOrNull { it.assignedBenchIndex == session.activeBenchIndex }
+    val checklist = benchOrder?.let { session.buildOrderChecklist(it.id) }.orEmpty()
+    val doneCount = checklist.count { it.discovered && it.completed }
+    val allReady = benchOrder != null && checklist.isNotEmpty() && doneCount == checklist.size
+    val borderColor = when {
+        allReady -> AccentGreen.copy(alpha = 0.78f)
+        benchOrder != null -> Amber.copy(alpha = 0.58f)
+        else -> Border.copy(alpha = 0.65f)
+    }
+
+    Column(
+        modifier
+            .clip(CardShape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(PanelElevated.copy(alpha = 0.90f), Panel.copy(alpha = 0.88f)),
+                ),
+            )
+            .border(1.dp, borderColor, CardShape)
+            .padding(7.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        if (benchOrder == null) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                GameText("工单栏", fontSize = 11, color = AccentCyan)
+                val statusLabel = when (activeBench.ownership) {
+                    BenchOwnership.Idle -> "空闲"
+                    BenchOwnership.Owner -> "自营"
+                    is BenchOwnership.Order -> "待放回"
+                }
+                Box(Modifier.clip(SmallShape).background(SlotBackground).padding(horizontal = 5.dp, vertical = 1.dp)) {
+                    GameText(statusLabel, fontSize = 9, color = MutedText)
+                }
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Border.copy(alpha = 0.5f)))
+            Box(
+                Modifier.weight(1f).fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                GameText(
+                    when (activeBench.ownership) {
+                        BenchOwnership.Idle -> "当前工作台无工单，\n可前往接单承接委托。"
+                        BenchOwnership.Owner -> "当前为店主自营装机，\n未绑定客户工单。"
+                        is BenchOwnership.Order -> "对应工单未找到。"
+                    },
+                    fontSize = 10,
+                    color = MutedText,
+                )
+            }
+            if (activeBench.ownership is BenchOwnership.Idle) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(SmallShape)
+                        .background(Brush.verticalGradient(listOf(Color(0xFFFFD08A), Amber)))
+                        .clickable(role = Role.Button, onClick = onOpenOrderBoard)
+                        .padding(vertical = 5.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    GameText("前往接单", fontSize = 10, color = DarkInk)
+                }
+            }
+            return
+        }
+
+        // Active order header (synced to current workbench)
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            GameText("工单清单", fontSize = 11, color = if (allReady) AccentGreen else Amber)
+            val pillColor = if (allReady) AccentGreen else AccentCyan
+            Box(
+                Modifier.clip(SmallShape)
+                    .background(pillColor.copy(alpha = 0.16f))
+                    .border(1.dp, pillColor.copy(alpha = 0.55f), SmallShape)
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
+            ) {
+                GameText(if (allReady) "可交单" else "$doneCount/${checklist.size}", fontSize = 9, color = pillColor)
+            }
+        }
+        GameText(
+            "${benchOrder.difficulty.stars}★ · ${benchOrder.title}",
+            fontSize = 10,
+            color = MutedText,
+        )
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Border.copy(alpha = 0.55f)))
+
+        val scrollState = key(benchOrder.id) { rememberScrollState() }
+        Column(
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(scrollState),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            for (item in checklist) {
+                val isUnknown = !item.discovered
+                val isDone = item.discovered && item.completed
+                val isAlert = item.discovered && !isDone && item.category == "异常"
+                val unknownColor = Color(0xFFFF7668)
+                val rowBg = when {
+                    isDone -> AccentGreen.copy(alpha = 0.08f)
+                    isAlert -> DangerRed.copy(alpha = 0.12f)
+                    isUnknown -> unknownColor.copy(alpha = 0.08f)
+                    else -> SlotBackground.copy(alpha = 0.72f)
+                }
+                val textColor = when {
+                    isDone -> AccentGreen
+                    isAlert -> DangerRed
+                    isUnknown -> unknownColor
+                    else -> TextColor
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(SmallShape)
+                        .background(rowBg)
+                        .border(
+                            1.dp,
+                            when {
+                                isDone -> AccentGreen.copy(alpha = 0.4f)
+                                isAlert -> DangerRed.copy(alpha = 0.5f)
+                                isUnknown -> unknownColor.copy(alpha = 0.35f)
+                                else -> Border.copy(alpha = 0.45f)
+                            },
+                            SmallShape,
+                        )
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    GameText(
+                        text = when {
+                            isDone -> "✓"
+                            isUnknown -> "?"
+                            isAlert -> "!"
+                            else -> "•"
+                        },
+                        fontSize = 10,
+                        color = textColor,
+                    )
+                    GameText(
+                        text = item.displayText,
+                        modifier = Modifier.weight(1f),
+                        fontSize = 10,
+                        color = textColor,
+                        textDecoration = if (isDone) TextDecoration.LineThrough else null,
+                    )
+                }
+            }
+        }
+
+        // Quick shortcut to tablet 工单 detail / submit page
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .clip(SmallShape)
+                .background(
+                    if (allReady) Brush.verticalGradient(listOf(Color(0xFF7BE8B4), AccentGreen))
+                    else Brush.verticalGradient(listOf(Color(0xFF1A3142), SlotBackground)),
+                )
+                .border(
+                    1.dp,
+                    if (allReady) AccentGreen else AccentCyan.copy(alpha = 0.55f),
+                    SmallShape,
+                )
+                .clickable(role = Role.Button, onClick = onOpenOrderDetail)
+                .padding(vertical = 5.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            GameText(
+                text = if (allReady) "全部完成 · 去交单" else "查看完整工单",
+                fontSize = 10,
+                color = if (allReady) DarkInk else AccentCyan,
+            )
+        }
+    }
 }
