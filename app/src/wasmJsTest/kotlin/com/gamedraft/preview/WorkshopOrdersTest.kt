@@ -1207,4 +1207,134 @@ class WorkshopOrdersTest {
         val (_, maxEval) = okMaxSession.submitOrder(6005)
         assertTrue(maxEval.passed, maxEval.feedback)
     }
+
+    @Test
+    fun mediumOrdersNeverMixConflictingPersonasOrBootStatesAndWeightsAreBalanced() {
+        val starter = RepairSession()
+        val unlocked = RepairSession(balance = 100_000)
+            .buyTool(ShopTool.SystemUsb)
+            .buyTool(ShopTool.PowerMeter)
+            .buyTool(ShopTool.ThermalMeter)
+
+        fun classifySingle(order: WorkshopOrder): String = when (val req = order.requirements.single()) {
+            is OrderRequirement.FixLowDurability -> "same_tier_repair"
+            is OrderRequirement.DowngradePart ->
+                if ("故障件降配更换" in order.title || "配置小幅降级" in order.title) "downgrade_bounded" else "downgrade_any"
+            is OrderRequirement.LimitedUpgrade -> "limited_upgrade"
+            is OrderRequirement.UnlimitedUpgrade -> "unlimited_upgrade"
+            is OrderRequirement.UpgradeRam -> "expand_ram"
+            is OrderRequirement.UpgradeStorage -> "expand_storage"
+            is OrderRequirement.ReplaceMissingPart -> if (req.targetProductName.isNotBlank()) "missing_specified" else "missing_free"
+            is OrderRequirement.FixLooseContact -> "basic_loose"
+            OrderRequirement.ApplyThermalPaste -> "basic_paste"
+            OrderRequirement.ReinstallSystem -> "basic_reinstall"
+            OrderRequirement.FixPowerShortage -> "basic_power"
+            OrderRequirement.FixCoolingShortage -> "basic_cooling"
+            is OrderRequirement.ChangeCase -> "basic_case"
+            else -> req::class.simpleName.orEmpty()
+        }
+
+        for ((label, session) in listOf("starter" to starter, "unlocked" to unlocked)) {
+            val easyCounts = mutableMapOf<String, Int>()
+            var easyTotal = 0
+            for (seed in 1..200) {
+                val board = OrderGenerator.generateBoard(session, seed)
+                for (order in board) {
+                    if (order.difficulty == OrderDifficulty.Easy) {
+                        assertEquals(1, order.requirements.size, "$label seed=$seed easy must have 1 req")
+                        val key = classifySingle(order)
+                        easyCounts[key] = (easyCounts[key] ?: 0) + 1
+                        easyTotal++
+                    }
+                    if (order.difficulty == OrderDifficulty.Medium) {
+                        val reqs = order.requirements
+                        val build = assertNotNull(order.customerBuild)
+                        assertTrue(reqs.size in 2..3, "$label seed=$seed medium expected 2..3 reqs, got ${reqs.size}: $reqs")
+
+                        val hasUnlimited = reqs.any { it is OrderRequirement.UnlimitedUpgrade }
+                        val hasLimited = reqs.any { it is OrderRequirement.LimitedUpgrade }
+                        val hasExpand = reqs.any { it is OrderRequirement.UpgradeRam || it is OrderRequirement.UpgradeStorage }
+                        val downgrades = reqs.filterIsInstance<OrderRequirement.DowngradePart>()
+                        val hasDowngrade = downgrades.isNotEmpty()
+                        val hasRepair = reqs.any { it is OrderRequirement.FixLowDurability }
+                        val hasCase = reqs.any { it is OrderRequirement.ChangeCase }
+                        val missingReqs = reqs.filterIsInstance<OrderRequirement.ReplaceMissingPart>()
+                        val hasMissingFree = missingReqs.any { it.targetProductName.isBlank() }
+                        val hasRunningHeavy = reqs.any { it == OrderRequirement.FixPowerShortage || it == OrderRequirement.FixCoolingShortage }
+
+                        // 1. Wealth persona mutual exclusions
+                        if (hasUnlimited) {
+                            assertFalse(hasDowngrade, "Rich + Broke clash: ${order.description}")
+                            assertFalse(hasLimited || hasExpand, "Rich + Moderate clash: ${order.description}")
+                            assertFalse(hasRepair, "Rich + SameTierRepair clash: ${order.description}")
+                        }
+                        if (hasDowngrade) {
+                            assertFalse(hasLimited || hasExpand, "Broke + Moderate clash: ${order.description}")
+                            assertFalse(hasCase, "Broke + CaseChange clash: ${order.description}")
+                            assertFalse(hasMissingFree, "Broke + MissingFree clash: ${order.description}")
+                            assertFalse(hasRunningHeavy, "Broke + Power/Cooling clash: ${order.description}")
+                        }
+
+                        // 2. Backstory deduplication
+                        assertTrue(downgrades.size <= 1, "Duplicate downgrade: $reqs")
+                        assertTrue(missingReqs.size <= 1, "Duplicate missing: $reqs")
+                        assertTrue(reqs.count { it is OrderRequirement.LimitedUpgrade } <= 1, "Duplicate limited_upgrade: $reqs")
+                        assertTrue(reqs.count { it is OrderRequirement.UnlimitedUpgrade } <= 1, "Duplicate unlimited_upgrade: $reqs")
+
+                        // 3. Physical boot-state mutual exclusion (at most 1 boot/symptom/missing problem per order)
+                        val bootStateReqs = reqs.count {
+                            it is OrderRequirement.FixLowDurability ||
+                                it is OrderRequirement.FixLooseContact ||
+                                it == OrderRequirement.ApplyThermalPaste ||
+                                it == OrderRequirement.ReinstallSystem ||
+                                it == OrderRequirement.FixPowerShortage ||
+                                it == OrderRequirement.FixCoolingShortage ||
+                                it is OrderRequirement.ReplaceMissingPart
+                        }
+                        assertTrue(bootStateReqs <= 1, "Conflicting boot-state/missing reqs ($bootStateReqs): $reqs")
+
+                        // 4. Physical build integrity checks
+                        for (dg in downgrades) {
+                            val part = assertNotNull(build.parts[dg.slot])
+                            assertTrue(part.durability >= 50, "2★ downgrade part must be healthy, got ${part.durability}")
+                        }
+                        for (miss in missingReqs) {
+                            assertNull(build.parts[miss.slot], "Missing slot ${miss.slot} must stay removed in build: $reqs")
+                        }
+                        if (OrderRequirement.ApplyThermalPaste in reqs) {
+                            assertFalse(build.parts[ComputerPart.Processor]?.hasPaste == true, "ApplyThermalPaste must keep CPU paste cleared")
+                        }
+                    }
+                }
+            }
+
+            // 5. Equal-weight distribution verification on 1★ Easy (1000 orders)
+            val expectedTypes = buildList {
+                add("same_tier_repair")
+                add("downgrade_bounded")
+                add("downgrade_any")
+                add("limited_upgrade")
+                add("unlimited_upgrade")
+                add("expand_ram")
+                add("expand_storage")
+                add("missing_specified")
+                add("missing_free")
+                add("basic_loose")
+                add("basic_paste")
+                if (session.hasSystemUsb) add("basic_reinstall")
+                if (session.hasPowerMeter) add("basic_power")
+                if (session.hasThermalMeter) add("basic_cooling")
+                add("basic_case")
+            }
+            val expectedShare = 1.0 / expectedTypes.size
+            for (type in expectedTypes) {
+                val count = easyCounts[type] ?: 0
+                val share = count.toDouble() / easyTotal
+                assertTrue(
+                    share in (expectedShare * 0.5)..(expectedShare * 1.6),
+                    "$label task '$type' share=${(share * 1000).roundToInt() / 10.0}% (count=$count/$easyTotal) deviates from equal ${(expectedShare * 1000).roundToInt() / 10.0}%",
+                )
+            }
+        }
+    }
 }

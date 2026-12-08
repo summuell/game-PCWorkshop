@@ -1879,34 +1879,55 @@ internal object OrderGenerator {
         }
     }
 
+    private enum class WealthPersona { None, Rich, Moderate, Broke }
+
+    private enum class BootState { None, CannotBoot, RunningHeavy, MissingPart }
+
+    private class OrderCompatibilityState {
+        var wealth: WealthPersona = WealthPersona.None
+        var bootState: BootState = BootState.None
+        val usedGroups: MutableSet<String> = mutableSetOf()
+        var hasSameTierRepair: Boolean = false
+        var hasCaseChange: Boolean = false
+        var hasMissingFree: Boolean = false
+    }
+
     /**
-     * Unified 1★/2★ task problem generator.
-     * Adds 1 non-conflicting problem to [builder], appending to [reqs] and [clauses].
-     * Returns the short title label for this problem, or null if skipped due to category lock.
+     * Unified 1★/2★ task problem generator with equal weights across all unlocked task types.
+     * Adds 1 logically and linguistically compatible problem to [builder], appending to [reqs] and [clauses].
+     * Returns the short title label for this problem, or null if no compatible problem remains.
      */
     private fun addStandardProblem(
         session: RepairSession,
         builder: BuildComposer,
         rng: Random,
         lockedCategories: MutableSet<String>,
+        compat: OrderCompatibilityState,
         reqs: MutableList<OrderRequirement>,
         clauses: MutableList<String>,
+        isMultiProblem: Boolean = false,
     ): String? {
-        val weightedPool = listOf(
-            "same_tier_repair", "same_tier_repair", "same_tier_repair",
-            "downgrade_bounded", "downgrade_bounded",
-            "downgrade_any",
-            "limited_upgrade", "limited_upgrade", "limited_upgrade",
-            "unlimited_upgrade", "unlimited_upgrade",
-            "expand_ram",
-            "expand_storage",
-            "missing_specified", "missing_specified",
-            "missing_free",
-            "basic_maintenance",
-        )
-        repeat(16) {
-            when (val chosenType = weightedPool[rng.nextInt(weightedPool.size)]) {
+        val availableTypes = buildList {
+            add("same_tier_repair")
+            add("downgrade_bounded")
+            add("downgrade_any")
+            add("limited_upgrade")
+            add("unlimited_upgrade")
+            add("expand_ram")
+            add("expand_storage")
+            add("missing_specified")
+            add("missing_free")
+            add("basic_loose")
+            add("basic_paste")
+            if (session.hasSystemUsb) add("basic_reinstall")
+            if (session.hasPowerMeter) add("basic_power")
+            if (session.hasThermalMeter) add("basic_cooling")
+            add("basic_case")
+        }
+        for (chosenType in availableTypes.shuffled(rng)) {
+            when (chosenType) {
                 "same_tier_repair" -> {
+                    if (compat.bootState != BootState.None || compat.wealth == WealthPersona.Rich) continue
                     val slotPool = buildList {
                         if ("gpu" !in lockedCategories) add(ComputerPart.GraphicsCard to "gpu")
                         if ("ram" !in lockedCategories) add(ComputerPart.MemoryLeft to "ram")
@@ -1920,17 +1941,27 @@ internal object OrderGenerator {
                             add(builder.preferredDisk to "disk")
                         }
                     }
-                    if (slotPool.isEmpty()) return@repeat
+                    if (slotPool.isEmpty()) continue
                     val (slot, catKey) = slotPool[rng.nextInt(slotPool.size)]
-                    val origProd = builder.productAt(slot) ?: return@repeat
+                    val origProd = builder.productAt(slot) ?: continue
                     builder.breakExistingPart(slot)
                     lockedCategories += catKey
                     if (catKey == "disk") lockedCategories += "os"
+                    compat.bootState = BootState.CannotBoot
+                    compat.hasSameTierRepair = true
                     reqs += OrderRequirement.FixLowDurability(slot)
                     clauses += OrderPhrasings.brokenPhrasingFor(slot, origProd, rng)
                     return OrderPhrasings.brokenTitleFor(slot)
                 }
                 "downgrade_bounded", "downgrade_any" -> {
+                    if (compat.wealth != WealthPersona.None ||
+                        "downgrade" in compat.usedGroups ||
+                        compat.hasCaseChange ||
+                        compat.hasMissingFree ||
+                        compat.bootState == BootState.RunningHeavy
+                    ) {
+                        continue
+                    }
                     val isBounded = chosenType == "downgrade_bounded"
                     val slotPool = buildList {
                         if ("gpu" !in lockedCategories) add(ComputerPart.GraphicsCard to "gpu")
@@ -1941,16 +1972,16 @@ internal object OrderGenerator {
                             add(ComputerPart.SolidStateDrive to "disk")
                         }
                     }
-                    if (slotPool.isEmpty()) return@repeat
+                    if (slotPool.isEmpty()) continue
                     val (slot, catKey) = slotPool[rng.nextInt(slotPool.size)]
-                    val cat = shopCategoryForSlot(slot) ?: return@repeat
+                    val cat = shopCategoryForSlot(slot) ?: continue
                     val tiers = catalogTiersFor(cat)
                     val minStart = if (catKey == "disk") 6 else 3
                     val origIdx = rng.nextInt(minStart, tiers.size)
                     val origProd = tiers[origIdx]
                     when (catKey) {
                         "cpu" -> {
-                            builder.setPart(slot, origProd, hasPaste = true)
+                            builder.setPart(slot, origProd, hasPaste = builder.cpuHasPaste)
                             builder.ensureAdequateCoolingFor(origProd)
                             builder.ensureAdequatePowerFor(extraCpu = origProd)
                         }
@@ -1965,10 +1996,15 @@ internal object OrderGenerator {
                             builder.setNvmeConfig(origProd, 1)
                         }
                     }
-                    val isBroken = rng.nextBoolean()
+                    // On 2★ multi-problem orders, downgrade always uses healthy parts so it never introduces
+                    // a second non-booting fault or leaves the order without compatible partners.
+                    val isBroken = if (isMultiProblem) false else rng.nextBoolean()
                     if (isBroken) builder.breakExistingPart(slot)
                     lockedCategories += catKey
                     if (catKey == "disk") lockedCategories += "os"
+                    compat.wealth = WealthPersona.Broke
+                    compat.usedGroups += "downgrade"
+                    if (isBroken) compat.bootState = BootState.CannotBoot
                     val maxT = (origIdx - 1).coerceAtLeast(0)
                     val symptomPrefix = if (isBroken) OrderPhrasings.symptomForBrokenSlot(slot, rng) else ""
                     return if (isBounded) {
@@ -1985,6 +2021,11 @@ internal object OrderGenerator {
                     }
                 }
                 "limited_upgrade" -> {
+                    if ((compat.wealth != WealthPersona.None && compat.wealth != WealthPersona.Moderate) ||
+                        "limited_upgrade" in compat.usedGroups
+                    ) {
+                        continue
+                    }
                     val slotPool = buildList {
                         if ("gpu" !in lockedCategories) add(ComputerPart.GraphicsCard to "gpu")
                         if ("gpu" !in lockedCategories) add(ComputerPart.GraphicsCard to "gpu")
@@ -1994,9 +2035,9 @@ internal object OrderGenerator {
                             add(ComputerPart.SolidStateDrive to "disk")
                         }
                     }
-                    if (slotPool.isEmpty()) return@repeat
+                    if (slotPool.isEmpty()) continue
                     val (slot, catKey) = slotPool[rng.nextInt(slotPool.size)]
-                    val cat = shopCategoryForSlot(slot) ?: return@repeat
+                    val cat = shopCategoryForSlot(slot) ?: continue
                     val tiers = catalogTiersFor(cat)
                     val origIdx = when (catKey) {
                         "ram" -> rng.nextInt(0, 7) // 0..6
@@ -2006,7 +2047,7 @@ internal object OrderGenerator {
                     val origProd = tiers[origIdx]
                     when (catKey) {
                         "cpu" -> {
-                            builder.setPart(slot, origProd, hasPaste = true)
+                            builder.setPart(slot, origProd, hasPaste = builder.cpuHasPaste)
                             builder.ensureAdequateCoolingFor(origProd)
                             builder.ensureAdequatePowerFor(extraCpu = origProd)
                         }
@@ -2021,12 +2062,14 @@ internal object OrderGenerator {
                         }
                         "disk" -> {
                             builder.ensureBoardMinM2(2)
-                            val count = if (origIdx <= 5) 2 else 2 // 2x1T=2T (tier 4..5), 2x2T=4T (tier 6..9)
+                            val count = 2 // 2x1T=2T (tier 4..5), 2x2T=4T (tier 6..9)
                             builder.setNvmeConfig(origProd, count)
                         }
                     }
                     lockedCategories += catKey
                     if (catKey == "disk") lockedCategories += "os"
+                    compat.wealth = WealthPersona.Moderate
+                    compat.usedGroups += "limited_upgrade"
                     val isMulti = catKey == "ram" || catKey == "disk"
                     reqs += OrderRequirement.LimitedUpgrade(slot, origIdx, maxTierOffset = 3)
                     clauses += OrderPhrasings.limitedUpgradePhrasings(slot.label, isMultiCap = isMulti)
@@ -2034,6 +2077,12 @@ internal object OrderGenerator {
                     return "适度升级 · ${slot.label}"
                 }
                 "unlimited_upgrade" -> {
+                    if (compat.wealth != WealthPersona.None ||
+                        "unlimited_upgrade" in compat.usedGroups ||
+                        compat.hasSameTierRepair
+                    ) {
+                        continue
+                    }
                     val slotPool = buildList {
                         if ("gpu" !in lockedCategories) add(ComputerPart.GraphicsCard to "gpu")
                         if ("gpu" !in lockedCategories) add(ComputerPart.GraphicsCard to "gpu")
@@ -2043,9 +2092,9 @@ internal object OrderGenerator {
                             add(ComputerPart.SolidStateDrive to "disk")
                         }
                     }
-                    if (slotPool.isEmpty()) return@repeat
+                    if (slotPool.isEmpty()) continue
                     val (slot, catKey) = slotPool[rng.nextInt(slotPool.size)]
-                    val cat = shopCategoryForSlot(slot) ?: return@repeat
+                    val cat = shopCategoryForSlot(slot) ?: continue
                     val tiers = catalogTiersFor(cat)
                     val origIdx = when (catKey) {
                         "ram" -> rng.nextInt(0, 8) // 0..7 -> total 32GB divides 8/16/32G evenly
@@ -2055,7 +2104,7 @@ internal object OrderGenerator {
                     val origProd = tiers[origIdx]
                     when (catKey) {
                         "cpu" -> {
-                            builder.setPart(slot, origProd, hasPaste = true)
+                            builder.setPart(slot, origProd, hasPaste = builder.cpuHasPaste)
                             builder.ensureAdequateCoolingFor(origProd)
                             builder.ensureAdequatePowerFor(extraCpu = origProd)
                         }
@@ -2076,6 +2125,8 @@ internal object OrderGenerator {
                     }
                     lockedCategories += catKey
                     if (catKey == "disk") lockedCategories += "os"
+                    compat.wealth = WealthPersona.Rich
+                    compat.usedGroups += "unlimited_upgrade"
                     val isMulti = catKey == "ram" || catKey == "disk"
                     reqs += OrderRequirement.UnlimitedUpgrade(slot, origIdx)
                     clauses += OrderPhrasings.unlimitedUpgradePhrasings(slot.label, isMultiCap = isMulti)
@@ -2083,7 +2134,12 @@ internal object OrderGenerator {
                     return "高配升级 · ${slot.label}"
                 }
                 "expand_ram" -> {
-                    if ("ram" in lockedCategories || "board" in lockedCategories) return@repeat
+                    if ((compat.wealth != WealthPersona.None && compat.wealth != WealthPersona.Moderate) ||
+                        "ram" in lockedCategories ||
+                        "board" in lockedCategories
+                    ) {
+                        continue
+                    }
                     builder.ensureBoardMinDimms(4)
                     val rams = catalogTiersFor(ShopCategory.Ram)
                     val origIdx = rng.nextInt(0, 8) // 0..7 (8G / 16G / 32G)
@@ -2097,12 +2153,18 @@ internal object OrderGenerator {
                     builder.setRamConfig(origProd, startCount)
                     val targetGb = stickGb * targetCount
                     lockedCategories += "ram"
+                    compat.wealth = WealthPersona.Moderate
                     reqs += OrderRequirement.UpgradeRam(targetGb, requiredTier = origIdx)
                     clauses += OrderPhrasings.upgradeRamPhrasings(targetGb).let { it[rng.nextInt(it.size)] }
                     return "内存扩容至 ${targetGb}GB"
                 }
                 "expand_storage" -> {
-                    if ("disk" in lockedCategories || "board" in lockedCategories) return@repeat
+                    if ((compat.wealth != WealthPersona.None && compat.wealth != WealthPersona.Moderate) ||
+                        "disk" in lockedCategories ||
+                        "board" in lockedCategories
+                    ) {
+                        continue
+                    }
                     builder.ensureBoardMinM2(2)
                     val drives = catalogTiersFor(ShopCategory.Drives)
                     val origIdx = rng.nextInt(4, drives.size) // NVMe 4..11 (1T / 2T / 4T)
@@ -2110,12 +2172,15 @@ internal object OrderGenerator {
                     builder.setNvmeConfig(origProd, 1)
                     val targetGb = origProd.spec.capacityGb * 2 // 1T->2T, 2T->4T, 4T->8T
                     lockedCategories += "disk"
+                    compat.wealth = WealthPersona.Moderate
                     reqs += OrderRequirement.UpgradeStorage(targetGb, requiredTier = origIdx)
                     clauses += OrderPhrasings.upgradeStoragePhrasings(targetGb).let { it[rng.nextInt(it.size)] }
                     return "硬盘扩容至 ${targetGb / 1000}TB"
                 }
                 "missing_specified", "missing_free" -> {
                     val isSpecified = chosenType == "missing_specified"
+                    if (compat.bootState != BootState.None || "missing" in compat.usedGroups) continue
+                    if (!isSpecified && compat.wealth == WealthPersona.Broke) continue
                     val missingPool = buildList {
                         if ("gpu" !in lockedCategories) add(ComputerPart.GraphicsCard to "gpu")
                         if ("ram" !in lockedCategories) add(ComputerPart.MemoryLeft to "ram")
@@ -2125,16 +2190,24 @@ internal object OrderGenerator {
                             add(builder.preferredDisk to "disk")
                         }
                     }
-                    if (missingPool.isEmpty()) return@repeat
+                    if (missingPool.isEmpty()) continue
                     val (slot, catKey) = missingPool[rng.nextInt(missingPool.size)]
-                    val refProd = builder.productAt(slot) ?: return@repeat
+                    val refProd = builder.productAt(slot) ?: continue
                     builder.removePart(slot)
                     if (slot == ComputerPart.Cooler) {
                         builder.clearCpuPaste()
                         lockedCategories += "paste"
+                        if (isSpecified) lockedCategories += "cpu"
+                    }
+                    if (slot == ComputerPart.PowerSupply && isSpecified) {
+                        lockedCategories += "cpu"
+                        lockedCategories += "gpu"
                     }
                     lockedCategories += catKey
                     if (catKey == "disk") lockedCategories += "os"
+                    compat.bootState = BootState.MissingPart
+                    compat.usedGroups += "missing"
+                    if (!isSpecified) compat.hasMissingFree = true
                     val req = if (isSpecified) {
                         OrderRequirement.ReplaceMissingPart(slot, refProd.price, refProd.name)
                     } else {
@@ -2146,77 +2219,106 @@ internal object OrderGenerator {
                     clauses += story + OrderPhrasings.missingPartBudgetSuffix(humanModel, refProd.price, isSpecified, slot)
                     return if (isSpecified) "原款补件 · ${slot.label}" else "缺件补装 · ${slot.label}"
                 }
-                else -> { // basic_maintenance
-                    val basics = buildList {
-                        if ("loose" !in lockedCategories && "gpu" !in lockedCategories && "ram" !in lockedCategories && "psu" !in lockedCategories) add("loose")
-                        if ("paste" !in lockedCategories && "cooler" !in lockedCategories && "cpu" !in lockedCategories) add("paste")
-                        if (session.hasSystemUsb && "os" !in lockedCategories && "disk" !in lockedCategories) add("reinstall")
-                        if (session.hasPowerMeter && "psu" !in lockedCategories && "gpu" !in lockedCategories && "cpu" !in lockedCategories) add("power")
-                        if (session.hasThermalMeter && "cooler" !in lockedCategories && "cpu" !in lockedCategories) add("cooling")
-                        if ("case" !in lockedCategories) add("case")
-                    }
-                    if (basics.isEmpty()) return@repeat
-                    when (basics[rng.nextInt(basics.size)]) {
-                        "loose" -> {
-                            val looseCandidates = listOf(
-                                ComputerPart.GraphicsCard, ComputerPart.MemoryLeft,
-                                ComputerPart.GraphicsCable, ComputerPart.MotherboardCable,
-                            ).filter { builder.hasPart(it) }
-                            val looseSlot = looseCandidates.getOrNull(rng.nextInt(looseCandidates.size.coerceAtLeast(1))) ?: return@repeat
-                            builder.setLoose(looseSlot)
-                            lockedCategories += "loose"
-                            reqs += OrderRequirement.FixLooseContact(looseSlot)
-                            clauses += OrderPhrasings.looseContactPhrasings[rng.nextInt(OrderPhrasings.looseContactPhrasings.size)]
-                            return "开机无响应检修"
+                "basic_loose" -> {
+                    if (compat.bootState != BootState.None || "loose" in lockedCategories) continue
+                    val looseCandidates = buildList {
+                        if ("gpu" !in lockedCategories && builder.hasPart(ComputerPart.GraphicsCard)) {
+                            add(ComputerPart.GraphicsCard to setOf("gpu"))
                         }
-                        "paste" -> {
-                            builder.clearCpuPaste()
-                            lockedCategories += "paste"
-                            reqs += OrderRequirement.ApplyThermalPaste
-                            clauses += OrderPhrasings.pastePhrasings[rng.nextInt(OrderPhrasings.pastePhrasings.size)]
-                            return "开机秒断电检修"
+                        if ("ram" !in lockedCategories && builder.hasPart(ComputerPart.MemoryLeft)) {
+                            add(ComputerPart.MemoryLeft to setOf("ram"))
                         }
-                        "reinstall" -> {
-                            builder.setDiskBlank()
-                            lockedCategories += "os"
-                            lockedCategories += "disk"
-                            reqs += OrderRequirement.ReinstallSystem
-                            clauses += OrderPhrasings.reinstallOsPhrasings[rng.nextInt(OrderPhrasings.reinstallOsPhrasings.size)]
-                            return "无法进入系统修复"
+                        if ("gpu" !in lockedCategories && builder.hasPart(ComputerPart.GraphicsCable)) {
+                            add(ComputerPart.GraphicsCable to setOf("gpu"))
                         }
-                        "power" -> {
-                            val highCpus = listOf(Product.I7_13700K, Product.I7_14700K, Product.R9_9950X)
-                            val highGpus = listOf(Product.Rx7800Xt, Product.RogRtx4070TiWhite, Product.Rx9070Xt)
-                            val cpu = highCpus[rng.nextInt(highCpus.size)]
-                            val gpu = highGpus[rng.nextInt(highGpus.size)]
-                            builder.setPart(ComputerPart.Processor, cpu, hasPaste = builder.cpuHasPaste)
-                            builder.ensureAdequateCoolingFor(cpu)
-                            builder.setPart(ComputerPart.GraphicsCard, gpu)
-                            builder.setPart(ComputerPart.PowerSupply, Product.Psu500Bronze)
-                            lockedCategories += setOf("psu", "cpu", "gpu")
-                            reqs += OrderRequirement.FixPowerShortage
-                            clauses += OrderPhrasings.powerShortagePhrasings[rng.nextInt(OrderPhrasings.powerShortagePhrasings.size)]
-                            return "性能发挥异常排查"
-                        }
-                        "cooling" -> {
-                            val hotCpus = listOf(Product.I5_13600KF, Product.I7_13700K, Product.I7_14700K, Product.R9_9950X)
-                            val cpu = hotCpus[rng.nextInt(hotCpus.size)]
-                            builder.setPart(ComputerPart.Processor, cpu, hasPaste = builder.cpuHasPaste)
-                            builder.setPart(ComputerPart.Cooler, Product.CoolerAxp90)
-                            builder.ensureAdequatePowerFor(extraCpu = cpu)
-                            lockedCategories += setOf("cooler", "cpu")
-                            reqs += OrderRequirement.FixCoolingShortage
-                            clauses += OrderPhrasings.coolingShortagePhrasings[rng.nextInt(OrderPhrasings.coolingShortagePhrasings.size)]
-                            return "满载发烫掉速排查"
-                        }
-                        else -> {
-                            val targetStyle = CaseStyle.entries.filterNot { it == builder.caseStyle }.let { it[rng.nextInt(it.size)] }
-                            lockedCategories += "case"
-                            reqs += OrderRequirement.ChangeCase(targetStyle)
-                            clauses += OrderPhrasings.changeCasePhrasings(targetStyle).let { it[rng.nextInt(it.size)] }
-                            return "机箱换壳 · ${OrderPhrasings.caseStyleLabel(targetStyle)}"
+                        if ("board" !in lockedCategories && "psu" !in lockedCategories && builder.hasPart(ComputerPart.MotherboardCable)) {
+                            add(ComputerPart.MotherboardCable to setOf("board", "psu"))
                         }
                     }
+                    if (looseCandidates.isEmpty()) continue
+                    val (looseSlot, lockSet) = looseCandidates[rng.nextInt(looseCandidates.size)]
+                    builder.setLoose(looseSlot)
+                    lockedCategories += "loose"
+                    lockedCategories += lockSet
+                    compat.bootState = BootState.CannotBoot
+                    reqs += OrderRequirement.FixLooseContact(looseSlot)
+                    clauses += OrderPhrasings.looseContactPhrasings[rng.nextInt(OrderPhrasings.looseContactPhrasings.size)]
+                    return "开机无响应检修"
+                }
+                "basic_paste" -> {
+                    if (compat.bootState != BootState.None ||
+                        "paste" in lockedCategories ||
+                        "cooler" in lockedCategories ||
+                        "cpu" in lockedCategories
+                    ) {
+                        continue
+                    }
+                    builder.clearCpuPaste()
+                    lockedCategories += setOf("paste", "cpu", "cooler")
+                    compat.bootState = BootState.CannotBoot
+                    reqs += OrderRequirement.ApplyThermalPaste
+                    clauses += OrderPhrasings.pastePhrasings[rng.nextInt(OrderPhrasings.pastePhrasings.size)]
+                    return "开机秒断电检修"
+                }
+                "basic_reinstall" -> {
+                    if (compat.bootState != BootState.None || "os" in lockedCategories || "disk" in lockedCategories) continue
+                    builder.setDiskBlank()
+                    lockedCategories += setOf("os", "disk")
+                    compat.bootState = BootState.CannotBoot
+                    reqs += OrderRequirement.ReinstallSystem
+                    clauses += OrderPhrasings.reinstallOsPhrasings[rng.nextInt(OrderPhrasings.reinstallOsPhrasings.size)]
+                    return "无法进入系统修复"
+                }
+                "basic_power" -> {
+                    if (compat.bootState != BootState.None ||
+                        compat.wealth == WealthPersona.Broke ||
+                        "psu" in lockedCategories ||
+                        "gpu" in lockedCategories ||
+                        "cpu" in lockedCategories
+                    ) {
+                        continue
+                    }
+                    val highCpus = listOf(Product.I7_13700K, Product.I7_14700K, Product.R9_9950X)
+                    val highGpus = listOf(Product.Rx7800Xt, Product.RogRtx4070TiWhite, Product.Rx9070Xt)
+                    val cpu = highCpus[rng.nextInt(highCpus.size)]
+                    val gpu = highGpus[rng.nextInt(highGpus.size)]
+                    builder.setPart(ComputerPart.Processor, cpu, hasPaste = builder.cpuHasPaste)
+                    builder.ensureAdequateCoolingFor(cpu)
+                    builder.setPart(ComputerPart.GraphicsCard, gpu)
+                    builder.setPart(ComputerPart.PowerSupply, Product.Psu500Bronze)
+                    lockedCategories += setOf("psu", "cpu", "gpu")
+                    compat.bootState = BootState.RunningHeavy
+                    reqs += OrderRequirement.FixPowerShortage
+                    clauses += OrderPhrasings.powerShortagePhrasings[rng.nextInt(OrderPhrasings.powerShortagePhrasings.size)]
+                    return "性能发挥异常排查"
+                }
+                "basic_cooling" -> {
+                    if (compat.bootState != BootState.None ||
+                        compat.wealth == WealthPersona.Broke ||
+                        "cooler" in lockedCategories ||
+                        "cpu" in lockedCategories
+                    ) {
+                        continue
+                    }
+                    val hotCpus = listOf(Product.I5_13600KF, Product.I7_13700K, Product.I7_14700K, Product.R9_9950X)
+                    val cpu = hotCpus[rng.nextInt(hotCpus.size)]
+                    builder.setPart(ComputerPart.Processor, cpu, hasPaste = builder.cpuHasPaste)
+                    builder.setPart(ComputerPart.Cooler, Product.CoolerAxp90)
+                    builder.ensureAdequatePowerFor(extraCpu = cpu)
+                    lockedCategories += setOf("cooler", "cpu")
+                    compat.bootState = BootState.RunningHeavy
+                    reqs += OrderRequirement.FixCoolingShortage
+                    clauses += OrderPhrasings.coolingShortagePhrasings[rng.nextInt(OrderPhrasings.coolingShortagePhrasings.size)]
+                    return "满载发烫掉速排查"
+                }
+                "basic_case" -> {
+                    if ("case" in lockedCategories || compat.wealth == WealthPersona.Broke) continue
+                    val targetStyle = CaseStyle.entries.filterNot { it == builder.caseStyle }.let { it[rng.nextInt(it.size)] }
+                    lockedCategories += "case"
+                    compat.hasCaseChange = true
+                    reqs += OrderRequirement.ChangeCase(targetStyle)
+                    clauses += OrderPhrasings.changeCasePhrasings(targetStyle).let { it[rng.nextInt(it.size)] }
+                    return "机箱换壳 · ${OrderPhrasings.caseStyleLabel(targetStyle)}"
                 }
             }
         }
@@ -2224,7 +2326,7 @@ internal object OrderGenerator {
     }
 
     /**
-     * 1★ Easy: fixed 1 problem drawn from the unified standard task pool.
+     * 1★ Easy: fixed 1 problem drawn with equal weight from the unified standard task pool.
      */
     private fun generateEasy(
         session: RepairSession,
@@ -2238,7 +2340,8 @@ internal object OrderGenerator {
         val reqs = mutableListOf<OrderRequirement>()
         val clauses = mutableListOf<String>()
         val locked = mutableSetOf<String>()
-        val title = addStandardProblem(session, builder, rng, locked, reqs, clauses) ?: run {
+        val compat = OrderCompatibilityState()
+        val title = addStandardProblem(session, builder, rng, locked, compat, reqs, clauses, isMultiProblem = false) ?: run {
             builder.clearCpuPaste()
             reqs += OrderRequirement.ApplyThermalPaste
             clauses += OrderPhrasings.pastePhrasings[rng.nextInt(OrderPhrasings.pastePhrasings.size)]
@@ -2259,7 +2362,7 @@ internal object OrderGenerator {
     }
 
     /**
-     * 2★ Medium: same unified task category pool as 1★, with 2~3 non-conflicting problems per machine.
+     * 2★ Medium: same unified equal-weight task pool as 1★, with 2~3 logically & linguistically compatible problems.
      */
     private fun generateMedium(
         session: RepairSession,
@@ -2273,10 +2376,11 @@ internal object OrderGenerator {
         val reqs = mutableListOf<OrderRequirement>()
         val clauses = mutableListOf<String>()
         val locked = mutableSetOf<String>()
+        val compat = OrderCompatibilityState()
         val titles = mutableListOf<String>()
         val problemCount = 2 + rng.nextInt(2) // 2 or 3 problems
         repeat(problemCount) {
-            addStandardProblem(session, builder, rng, locked, reqs, clauses)?.let { titles += it }
+            addStandardProblem(session, builder, rng, locked, compat, reqs, clauses, isMultiProblem = true)?.let { titles += it }
         }
         if (reqs.isEmpty()) {
             builder.clearCpuPaste()
@@ -2549,28 +2653,26 @@ private class BuildComposer(
     }
 
     fun ensureAdequateCoolingFor(cpu: Product) {
-        val cur = parts[ComputerPart.Cooler]
-        val curCooler = cur?.product
+        val cur = parts[ComputerPart.Cooler] ?: return
+        val curCooler = cur.product
         if (curCooler != null && curCooler.coolerWatts >= cpu.cpuHeatWatts) return
         val cooler = catalogTiersFor(ShopCategory.Cooling)
             .firstOrNull { it.coolerWatts >= cpu.cpuHeatWatts }
             ?: Product.CoolerLt720
-        val keepDur = cur?.durability ?: healthyDurability(ComputerPart.Cooler)
-        setPart(ComputerPart.Cooler, cooler, durability = keepDur)
+        setPart(ComputerPart.Cooler, cooler, durability = cur.durability)
     }
 
     fun ensureAdequatePowerFor(extraCpu: Product? = null, extraGpu: Product? = null) {
+        val cur = parts[ComputerPart.PowerSupply] ?: return
         val cpuW = (extraCpu ?: parts[ComputerPart.Processor]?.product)?.cpuHeatWatts ?: 65
         val gpuW = (extraGpu ?: parts[ComputerPart.GraphicsCard]?.product)?.graphics?.boardWatts ?: 150
         val needed = cpuW + gpuW + 60
-        val cur = parts[ComputerPart.PowerSupply]
-        val curPsuW = cur?.specification?.powerWatts ?: 0
+        val curPsuW = cur.specification.powerWatts
         if (curPsuW >= needed) return
         val psu = catalogTiersFor(ShopCategory.Power)
             .firstOrNull { it.spec.powerWatts >= needed }
             ?: Product.Psu2200Plat
-        val keepDur = cur?.durability ?: healthyDurability(ComputerPart.PowerSupply)
-        setPart(ComputerPart.PowerSupply, psu, durability = keepDur)
+        setPart(ComputerPart.PowerSupply, psu, durability = cur.durability)
     }
 
     fun clearCpuPaste() {
