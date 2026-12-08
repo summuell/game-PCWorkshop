@@ -43,11 +43,13 @@ class WorkshopOrdersTest {
             assertTrue(bank.distinct().size >= 10, "Expected >= 10 distinct phrasings, got ${bank.distinct().size}")
             for (line in bank) {
                 assertFalse(line.startsWith("顺便") || line.startsWith("顺手"), "Phrasing must not start with 顺便/顺手: $line")
+                assertFalse("从0装机" in line || "从 0 装机" in line || "从零" in line, "Must not mention 从0装机/从零: $line")
+                assertFalse("1~3" in line || "-1 级" in line || "+1 级" in line, "Must not expose tier offsets: $line")
+                assertFalse("不结算" in line || "按实价" in line || "按实际" in line || "¥" in line, "Must not sound like billing rulebook: $line")
             }
         }
-        for (line in OrderGenerator.limitedUpgradePhrasings("显卡", "蓝宝石-RX6600-8G", "微星-RTX3060-12G ~ 微星-RTX4060-8G")) {
-            assertFalse("预算不封顶" in line || "顶配随便" in line, "Limited upgrade must not mislead: $line")
-            assertTrue("1~3" in line, "Limited upgrade should state 1~3 tier range: $line")
+        for (line in OrderGenerator.limitedUpgradePhrasings("显卡")) {
+            assertFalse("预算不封顶" in line || "顶配随便" in line || "照单全收" in line, "Limited upgrade must not mislead: $line")
         }
     }
 
@@ -722,6 +724,9 @@ class WorkshopOrdersTest {
         for (seed in 1..60) {
             for (order in OrderGenerator.generateBoard(unlocked, seed)) {
                 assertFalse("预算封顶" in order.description, "Order description must not leak budget cap: ${order.description}")
+                assertFalse("从0装机" in order.title || "从 0 装机" in order.title, "Order title must not contain 从0装机: ${order.title}")
+                assertFalse("从0装机" in order.description || "从 0 装机" in order.description || "从零" in order.description, "Order description must not contain 从0装机/从零: ${order.description}")
+                assertFalse("1~3" in order.description || "¥" in order.description || "不结算" in order.description || "500 元" in order.description, "Order description must read naturally: ${order.description}")
                 assertFalse(order.description.startsWith("顺便") || order.description.startsWith("顺手"), "Description must not start with 顺便/顺手: ${order.description}")
                 if (order.difficulty == OrderDifficulty.Easy) {
                     assertEquals(1, order.requirements.size, "1★ Easy order must have exactly 1 problem: ${order.requirements}")
