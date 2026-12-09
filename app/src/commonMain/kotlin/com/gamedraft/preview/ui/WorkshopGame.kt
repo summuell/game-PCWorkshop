@@ -336,7 +336,7 @@ private fun StartScreen(onStart: () -> Unit, onLoad: () -> Unit, onExit: () -> U
                 ))
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     GameText("电脑维修", fontSize = 26, modifier = Modifier.semantics { heading() })
-                    GameText("PC WORKSHOP · v0.5.12", fontSize = 11, color = AccentCyan)
+                    GameText("PC WORKSHOP · v0.5.16", fontSize = 11, color = AccentCyan)
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -359,6 +359,18 @@ private fun WorkbenchSlot.effectiveHardwareKey(): HardwarePowerKey = HardwarePow
         .mapValues { (_, p) -> Triple(p.product, p.instanceId, p.hasPaste) },
 )
 
+internal data class MachineIdentityKey(
+    val ownership: BenchOwnership,
+    val chassisProduct: Product?,
+    val chassisInstanceId: Long?,
+)
+
+internal fun WorkbenchSlot.machineIdentityKey(): MachineIdentityKey = MachineIdentityKey(
+    ownership = ownership,
+    chassisProduct = parts[ComputerPart.Chassis]?.product,
+    chassisInstanceId = parts[ComputerPart.Chassis]?.instanceId,
+)
+
 @Composable
 private fun WorkbenchScreen(
     sessionState: androidx.compose.runtime.MutableState<RepairSession>,
@@ -375,6 +387,7 @@ private fun WorkbenchScreen(
     val acceptsWorkbenchInput by rememberUpdatedState(!paused && !tabletOpen && station == WorkshopStation.Workbench)
     val benchPowers = remember { mutableMapOf<Int, ComputerPower>() }
     val benchHardwareKeys = remember { mutableMapOf<Int, HardwarePowerKey>() }
+    val benchMachineKeys = remember { mutableMapOf<Int, MachineIdentityKey>() }
     for (idx in 0 until session.workbenchLevel) {
         val bench = session.benchAt(idx)
         val benchPower = benchPowers.getOrPut(idx) { ComputerPower() }
@@ -384,6 +397,12 @@ private fun WorkbenchScreen(
             benchPower.stop()
         }
         benchHardwareKeys[idx] = hwKey
+        val machineKey = bench.machineIdentityKey()
+        val prevMachineKey = benchMachineKeys[idx]
+        if (bench.parts[ComputerPart.Chassis] == null || (prevMachineKey != null && prevMachineKey != machineKey)) {
+            benchPower.ejectUsb()
+        }
+        benchMachineKeys[idx] = machineKey
         key(idx) {
             RunComputer(
                 power = benchPower,

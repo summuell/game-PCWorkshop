@@ -122,18 +122,14 @@ private const val ArtworkWidth = 1024
 private const val ArtworkHeight = 1536
 private const val WorkbenchTop = 106
 private const val WorkbenchHeight = 1386
-internal const val PartHoldMillis = 650
 internal const val StarterScrewdriverHoldMillis = 900
 
 internal data class WorkbenchHold(
     val part: ComputerPart,
     val screw: Screw? = null,
-    val screwDurationMillis: Int = StarterScrewdriverHoldMillis,
+    val durationMillis: Int = StarterScrewdriverHoldMillis,
 ) {
     data class Screw(val index: Int, val action: ScrewAction)
-
-    val durationMillis: Int
-        get() = if (screw == null) PartHoldMillis else screwDurationMillis
 
     val label: String
         get() {
@@ -550,13 +546,13 @@ internal fun WorkbenchScene(
             }
             // Parts use the same stacking order for drawing and hit testing.
             for (part in visibleParts) {
-                key(part) {
+                key(part, screwdriverHoldMillis) {
                     if (pasteSelected && part == ComputerPart.Processor) {
                         Box(Modifier.positionOnScene(board.art(part).hitArea)
                             .semantics { contentDescription = "给处理器涂硅脂" }
                             .clickable(role = Role.Button, onClick = onPaste))
                     } else HoldZone(
-                        target = WorkbenchHold(part),
+                        target = WorkbenchHold(part, durationMillis = screwdriverHoldMillis),
                         modifier = Modifier.positionOnScene(board.art(part).hitArea),
                         onSelect = onSelect,
                         onBeginHold = onBeginHold,

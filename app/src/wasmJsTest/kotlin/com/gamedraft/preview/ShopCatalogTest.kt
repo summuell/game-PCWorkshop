@@ -240,19 +240,43 @@ class ShopCatalogTest {
         assertEquals(0, gpu0.recyclePrice())
         assertEquals(12, cable.recyclePrice())   // 49 * 1.0 * 0.25 = 12.25 -> 12
 
-        // Secondhand Market: 20 random valuable items (newPrice >= 1000, dur 0..80), buy == sell with no upgrade bonuses,
-        // selling any item (even cheap cable) temporarily expands shelf capacity for lossless buyback,
-        // and submitting an order clears sold items and refreshes 20 new valuable items!
+        // Secondhand Market: 20 random items from expensive upper half of all 7 hardware categories
+        // (Board, Cpu, Cooling, Ram, Graphics, Power, Drives — NO Cases or Cables), dur 0..80,
+        // buy == sell with no upgrade bonuses, selling any item temporarily expands shelf capacity for lossless buyback,
+        // and submitting an order clears sold items and refreshes 20 fresh upper-half items!
+        assertEquals(
+            setOf(
+                ShopCategory.Board, ShopCategory.Cpu, ShopCategory.Cooling,
+                ShopCategory.Ram, ShopCategory.Graphics, ShopCategory.Power, ShopCategory.Drives,
+            ),
+            SecondhandEligibleCategories,
+        )
+        assertFalse(ShopCategory.Cases in SecondhandEligibleCategories)
+        assertFalse(ShopCategory.Cables in SecondhandEligibleCategories)
+        assertEquals(33, SecondhandValuableProducts.size)
+        for (cat in SecondhandEligibleCategories) {
+            val catSorted = Product.entries.filter { it.category == cat }.sortedBy { it.price }
+            val expectedUpperHalf = catSorted.drop(catSorted.size / 2)
+            assertEquals(expectedUpperHalf.toSet(), SecondhandValuableProducts.filter { it.category == cat }.toSet())
+        }
+        val spawnedCategories = mutableSetOf<ShopCategory>()
+        for (seed in 1..20) {
+            generateSecondhandMarket(seed).forEach { listing ->
+                val prod = assertNotNull(listing.product)
+                assertTrue(prod in SecondhandValuableProducts, "Unexpected product on secondhand shelf: ${prod.shopName}")
+                spawnedCategories += prod.category
+            }
+        }
+        assertEquals(SecondhandEligibleCategories, spawnedCategories, "All 7 categories including RAM/Cooling/Power/Drives must spawn")
+
         var sh = RepairSession(balance = 50_000, reputationStars = 5, supplyChannelLevel = 5)
             .ensureSecondhandMarket()
         assertEquals(20, sh.secondhandMarket.size)
         for (item in sh.secondhandMarket) {
             val prod = assertNotNull(item.product)
-            assertTrue(prod.price >= SecondhandMinNewPrice, "Secondhand shelf must only spawn valuable items, got ${prod.shopName} (${prod.price})")
+            assertTrue(prod in SecondhandValuableProducts, "Secondhand shelf must only spawn upper-half items, got ${prod.shopName}")
             assertTrue(item.part.durability in 0..80, "Durability must be 0..80, got ${item.part.durability}")
-            assertEquals((prod.price * (item.part.durability / 100.0) * 0.25).toInt().let {
-                kotlin.math.round(prod.price * (item.part.durability / 100.0) * 0.25).toInt()
-            }, item.price)
+            assertEquals(kotlin.math.round(prod.price * (item.part.durability / 100.0) * 0.25).toInt(), item.price)
             assertFalse(item.isPlayerSold)
         }
         // Buy 1 secondhand item -> pays exact item.price (NO supply channel 20% discount!)
@@ -286,11 +310,55 @@ class ShopCatalogTest {
         assertEquals(restoredSh.balance - 12, reclaimed.balance)
         assertEquals(20, reclaimed.secondhandMarket.size)
 
-        // Refresh after order completion clears player-sold items and restores 20 fresh valuable items
+        // Refresh after order completion clears player-sold items and restores 20 fresh upper-half items
         val refreshedSh = reclaimed.refreshSecondhandMarket()
         assertEquals(20, refreshedSh.secondhandMarket.size)
         assertTrue(refreshedSh.secondhandMarket.none { it.isPlayerSold })
-        assertTrue(refreshedSh.secondhandMarket.all { (it.product?.price ?: 0) >= SecondhandMinNewPrice })
+        assertTrue(refreshedSh.secondhandMarket.all { it.product in SecondhandValuableProducts })
+
+        // Verify updated hardware pricing: RAM >= 3x previous, Cooling/Power/Drives low-end raised while top-end intact, strict monotonic prices
+        assertTrue(Product.SamsungDdr4_8G_2666.price >= 109 * 3)
+        assertTrue(Product.HynixDdr5_32G_7200.price >= 949 * 3)
+        assertTrue(Product.CoolerAxp90.price >= 150)
+        assertEquals(799, Product.CoolerLt720.price)
+        assertTrue(Product.Psu500Bronze.price >= 400)
+        assertEquals(3499, Product.Psu2200Plat.price)
+        assertTrue(Product.WdBlueHdd_1T.price >= 350)
+        assertEquals(2199, Product.Pro990_4T.price)
+        for (cat in SecondhandEligibleCategories) {
+            val prices = catalogTiersFor(cat).map { it.price }
+            assertTrue(prices.zipWithNext().all { (a, b) -> a < b }, "Non-monotonic prices in $cat: $prices")
+        }
+
+        // Verify WorkbenchHold part-removal hold duration matches screwdriver holdMillis across all 5 tiers
+        for (tier in ScrewdriverTier.entries) {
+            val partHold = WorkbenchHold(ComputerPart.GraphicsCard, durationMillis = tier.holdMillis)
+            val screwHold = WorkbenchHold(ComputerPart.GraphicsCard, WorkbenchHold.Screw(0, ScrewAction.Loosen), tier.holdMillis)
+            assertEquals(tier.holdMillis, partHold.durationMillis)
+            assertEquals(tier.holdMillis, screwHold.durationMillis)
+        }
+
+        // Verify ComputerPower.ejectUsb() and WorkbenchSlot.machineIdentityKey()
+        val cp = ComputerPower()
+        cp.toggleUsb()
+        assertTrue(cp.usb)
+        cp.desktopPage = DesktopLocation.Usb
+        cp.ejectUsb()
+        assertFalse(cp.usb)
+        assertEquals(DesktopLocation.Computer, cp.desktopPage)
+
+        val ownerPc = RepairSession().withPart(Product.Frame4000D).withPart(Product.PrimeH610M)
+        val samePcEdited = ownerPc.withPart(Product.R5_5600)
+        assertEquals(ownerPc.currentBench.machineIdentityKey(), samePcEdited.currentBench.machineIdentityKey())
+        val storedEmpty = samePcEdited.storeComputer()
+        assertNull(storedEmpty.currentBench.machineIdentityKey().chassisProduct)
+        assertTrue(ownerPc.currentBench.machineIdentityKey() != storedEmpty.currentBench.machineIdentityKey())
+        val otherOrderBench = WorkbenchSlot(
+            index = 0,
+            ownership = BenchOwnership.Order(99, "极客小满"),
+            parts = mapOf(ComputerPart.Chassis to Product.Frame4000D.newPart().copy(instanceId = 888L)),
+        )
+        assertTrue(ownerPc.currentBench.machineIdentityKey() != otherOrderBench.machineIdentityKey())
 
         val restored = RepairSession.restore(session.save())
         assertEquals(5, restored.studioLevel)

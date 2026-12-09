@@ -4,7 +4,6 @@ import kotlin.math.roundToInt
 import kotlin.random.Random
 
 internal const val SecondhandBaseCapacity = 20
-internal const val SecondhandMinNewPrice = 1_000
 internal const val SecondhandMaxDurability = 80
 
 internal data class SecondhandListing(
@@ -35,10 +34,26 @@ internal fun InventoryItem.secondhandSellPrice(): Int? {
 }
 
 /**
- * Only valuable hardware components (catalog new price >= ¥1,000, with durability) spawn on the random shelf.
+ * Eligible hardware categories for random secondhand shelf spawning (excludes cases and cables).
  */
-internal val SecondhandValuableProducts: List<Product> = Product.entries.filter {
-    it.slot.hasDurability && it.price >= SecondhandMinNewPrice
+internal val SecondhandEligibleCategories: Set<ShopCategory> = setOf(
+    ShopCategory.Board,
+    ShopCategory.Cpu,
+    ShopCategory.Cooling,
+    ShopCategory.Ram,
+    ShopCategory.Graphics,
+    ShopCategory.Power,
+    ShopCategory.Drives,
+)
+
+/**
+ * Only the more-expensive upper half within each eligible hardware category spawns on the random shelf.
+ */
+internal val SecondhandValuableProducts: List<Product> = SecondhandEligibleCategories.flatMap { category ->
+    val sorted = Product.entries
+        .filter { it.category == category }
+        .sortedBy { it.price }
+    sorted.drop(sorted.size / 2)
 }
 
 internal fun generateSecondhandMarket(seed: Int): List<SecondhandListing> {

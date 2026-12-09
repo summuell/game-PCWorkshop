@@ -128,26 +128,26 @@
 ### 2.4 散热器（`ShopCategory.Cooling`，共 6 款，按 Tier 0~5 严格递增）
 | Tier | 枚举名 | 商店显示名 | 类型与外观 | 解热能力 | 售价 | 素材文件 |
 | :---: | :--- | :--- | :--- | :---: | :---: | :--- |
-| T0 | `CoolerAxp90` | 散热-利民-95W-AXP90 | 下压风冷 · 黑色 | 95W | ¥49 | `part_cooler_box_black.png` |
-| T1 | `CoolerAg400` | 散热-九州-145W-AG400 | 单塔风冷 · 黑色 | 145W | ¥89 | `part_cooler_ax120_black.png` |
-| T2 | `CoolerAx120` | 散热-利民-180W-AX120 | 单塔风冷 · 白色 | 180W | ¥139 | `part_cooler_ak400_white.png` |
-| T3 | `CoolerAk620` | 散热-九州-220W-AK620 | 双塔风冷 · 白色 | 220W | ¥219 | `part_cooler_white.png` |
-| T4 | `CoolerFrozen240` | 散热-利民-260W-水冷240 | 240 水冷 · 白色 | 260W | ¥369 | `part_cooler_aio240_white.png` |
+| T0 | `CoolerAxp90` | 散热-利民-95W-AXP90 | 下压风冷 · 黑色 | 95W | ¥159 | `part_cooler_box_black.png` |
+| T1 | `CoolerAg400` | 散热-九州-145W-AG400 | 单塔风冷 · 黑色 | 145W | ¥229 | `part_cooler_ax120_black.png` |
+| T2 | `CoolerAx120` | 散热-利民-180W-AX120 | 单塔风冷 · 白色 | 180W | ¥299 | `part_cooler_ak400_white.png` |
+| T3 | `CoolerAk620` | 散热-九州-220W-AK620 | 双塔风冷 · 白色 | 220W | ¥399 | `part_cooler_white.png` |
+| T4 | `CoolerFrozen240` | 散热-利民-260W-水冷240 | 240 水冷 · 白色 | 260W | ¥549 | `part_cooler_aio240_white.png` |
 | T5 | `CoolerLt720` | 散热-九州-320W-水冷360 | 360 水冷 · 黑色（最高配） | 320W | ¥799 | `part_cooler_aio360_black.png` |
 
 ### 2.5 内存（`ShopCategory.Ram`，共 10 款，按 Tier 0~9 严格递增；单条功耗 3W）
 | Tier | 枚举名 | 商店显示名 | 代际与频率 | 单条容量 | 单条跑分 / 双通道2条跑分 | 售价 | 素材文件 |
 | :---: | :--- | :--- | :--- | :---: | :---: | :---: | :--- |
-| T0 | `SamsungDdr4_8G_2666` | 内存-三星-DDR4-8G-2666 | DDR4 · 2666 MT/s | 8 GB | 3,882 / 6,551 | ¥109 | `part_ram_samsung_ddr4.png` |
-| T1 | `HynixDdr4_8G_3200` | 内存-海力士-DDR4-8G-3200 | DDR4 · 3200 MT/s | 8 GB | 4,576 / 7,696 | ¥139 | `part_ram_hynix_ddr4.png` |
-| T2 | `SamsungDdr4_16G_3200` | 内存-三星-DDR4-16G-3200 | DDR4 · 3200 MT/s | 16 GB | 4,992 / 8,528 | ¥219 | `part_ram_samsung_ddr4.png` |
-| T3 | `HynixDdr4_16G_3600` | 内存-海力士-DDR4-16G-3600 | DDR4 · 3600 MT/s | 16 GB | 5,512 / 9,386 | ¥259 | `part_ram_hynix_ddr4.png` |
-| T4 | `SamsungDdr5_16G_4800` | 内存-三星-DDR5-16G-4800 | DDR5 · 4800 MT/s | 16 GB | 7,072 / 11,960 | ¥329 | `part_ram_samsung_ddr5.png` |
-| T5 | `HynixDdr5_16G_5600` | 内存-海力士-DDR5-16G-5600 | DDR5 · 5600 MT/s | 16 GB | 8,112 / 13,676 | ¥399 | `part_ram_hynix_ddr5.png` |
-| T6 | `SamsungDdr5_32G_6000` | 内存-三星-DDR5-32G-6000 | DDR5 · 6000 MT/s | 32 GB | 9,464 / 16,198 | ¥649 | `part_ram_samsung_ddr5.png` |
-| T7 | `HynixDdr5_32G_6400` | 内存-海力士-DDR5-32G-6400 | DDR5 · 6400 MT/s | 32 GB | 9,984 / 17,056 | ¥749 | `part_ram_hynix_ddr5.png` |
-| T8 | `SamsungDdr5_32G_6800` | 内存-芝奇-DDR5-32G-6800 | DDR5 · 6800 MT/s | 32 GB | 10,504 / 17,914 | ¥849 | `part_ram_ddr5_white.png` |
-| T9 | `HynixDdr5_32G_7200` | 内存-金士顿-DDR5-32G-7200 | DDR5 · 7200 MT/s（最高配） | 32 GB | 11,024 / 18,772 | ¥949 | `part_ram_ddr5_white.png` |
+| T0 | `SamsungDdr4_8G_2666` | 内存-三星-DDR4-8G-2666 | DDR4 · 2666 MT/s | 8 GB | 3,882 / 6,551 | ¥329 | `part_ram_samsung_ddr4.png` |
+| T1 | `HynixDdr4_8G_3200` | 内存-海力士-DDR4-8G-3200 | DDR4 · 3200 MT/s | 8 GB | 4,576 / 7,696 | ¥429 | `part_ram_hynix_ddr4.png` |
+| T2 | `SamsungDdr4_16G_3200` | 内存-三星-DDR4-16G-3200 | DDR4 · 3200 MT/s | 16 GB | 4,992 / 8,528 | ¥679 | `part_ram_samsung_ddr4.png` |
+| T3 | `HynixDdr4_16G_3600` | 内存-海力士-DDR4-16G-3600 | DDR4 · 3600 MT/s | 16 GB | 5,512 / 9,386 | ¥799 | `part_ram_hynix_ddr4.png` |
+| T4 | `SamsungDdr5_16G_4800` | 内存-三星-DDR5-16G-4800 | DDR5 · 4800 MT/s | 16 GB | 7,072 / 11,960 | ¥999 | `part_ram_samsung_ddr5.png` |
+| T5 | `HynixDdr5_16G_5600` | 内存-海力士-DDR5-16G-5600 | DDR5 · 5600 MT/s | 16 GB | 8,112 / 13,676 | ¥1,199 | `part_ram_hynix_ddr5.png` |
+| T6 | `SamsungDdr5_32G_6000` | 内存-三星-DDR5-32G-6000 | DDR5 · 6000 MT/s | 32 GB | 9,464 / 16,198 | ¥1,999 | `part_ram_samsung_ddr5.png` |
+| T7 | `HynixDdr5_32G_6400` | 内存-海力士-DDR5-32G-6400 | DDR5 · 6400 MT/s | 32 GB | 9,984 / 17,056 | ¥2,299 | `part_ram_hynix_ddr5.png` |
+| T8 | `SamsungDdr5_32G_6800` | 内存-芝奇-DDR5-32G-6800 | DDR5 · 6800 MT/s | 32 GB | 10,504 / 17,914 | ¥2,599 | `part_ram_ddr5_white.png` |
+| T9 | `HynixDdr5_32G_7200` | 内存-金士顿-DDR5-32G-7200 | DDR5 · 7200 MT/s（最高配） | 32 GB | 11,024 / 18,772 | ¥2,899 | `part_ram_ddr5_white.png` |
 
 ### 2.6 显卡（`ShopCategory.Graphics`，共 12 款，按 Tier 0~11 严格递增；全部订单仅限单卡）
 | Tier | 枚举名 | 商店显示名 | 显存与接口 | 功耗 | 静态跑分 | 售价 | 素材文件 |
@@ -168,25 +168,25 @@
 ### 2.7 电源（`ShopCategory.Power`，共 6 款，按 Tier 0~5 严格递增）
 | Tier | 枚举名 | 商店显示名 | 认证与规格 | 额定功率 | 售价 | 素材文件 |
 | :---: | :--- | :--- | :--- | :---: | :---: | :--- |
-| T0 | `Psu500Bronze` | 电源-海盗船-500W-铜牌 | 80 PLUS 铜牌 · 非模组 | 500W | ¥229 | `part_psu_500_bronze.png` |
-| T1 | `Psu650Gold` | 电源-海韵-650W-金牌 | 80 PLUS 金牌 · 全模组 | 650W | ¥459 | `part_psu_650_gold.png` |
-| T2 | `Psu750Gold` | 电源-海盗船-750W-金牌 | 80 PLUS 金牌 · 全模组 | 750W | ¥599 | `part_psu_750_gold.png` |
-| T3 | `Focus850White` | 电源-海韵-850W-白 | 80 PLUS 金牌 · 白色全模组 | 850W | ¥899 | `part_psu_white_850w.png` |
+| T0 | `Psu500Bronze` | 电源-海盗船-500W-铜牌 | 80 PLUS 铜牌 · 非模组 | 500W | ¥449 | `part_psu_500_bronze.png` |
+| T1 | `Psu650Gold` | 电源-海韵-650W-金牌 | 80 PLUS 金牌 · 全模组 | 650W | ¥699 | `part_psu_650_gold.png` |
+| T2 | `Psu750Gold` | 电源-海盗船-750W-金牌 | 80 PLUS 金牌 · 全模组 | 750W | ¥899 | `part_psu_750_gold.png` |
+| T3 | `Focus850White` | 电源-海韵-850W-白 | 80 PLUS 金牌 · 白色全模组 | 850W | ¥1,149 | `part_psu_white_850w.png` |
 | T4 | `Psu1200Plat` | 电源-海盗船-1200W-白金 | 80 PLUS 白金 · 全模组 | 1200W | ¥1,699 | `part_psu_1200_plat.png` |
 | T5 | `Psu2200Plat` | 电源-海韵-2200W-白金 | 80 PLUS 白金 · 黑金（最高配） | 2200W | ¥3,499 | `part_psu_2200_hero.png` |
 
 ### 2.8 硬盘（`ShopCategory.Drives`，共 12 款，按 Tier 0~11 严格递增；HDD 10W / SSD 6W）
 | Tier | 枚举名 | 商店显示名 | 接口类型 | 容量 | 标称/实测读取 | 静态跑分 | 售价 | 素材文件 |
 | :---: | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
-| T0 | `WdBlueHdd_1T` | 硬盘-西数-HDD-1T | SATA HDD（仅 1 槽） | 1 TB | 215 / 200 MB/s | 610 | ¥199 | `part_hdd_wd_blue.png` |
-| T1 | `SamsungHdd_2T` | 硬盘-三星-HDD-2T | SATA HDD（仅 1 槽） | 2 TB | 250 / 233 MB/s | 943 | ¥279 | `part_hdd_wd_black.png` |
-| T2 | `WdBlueSa510_500G` | 硬盘-西数-SATA-500G | SATA SSD（仅 1 槽） | 500 GB | 520 / 484 MB/s | 1,868 | ¥329 | `part_sata_wd_blue.png` |
-| T3 | `Samsung870Evo_1T` | 硬盘-三星-SATA-1T | SATA SSD（仅 1 槽） | 1 TB | 560 / 521 MB/s | 2,092 | ¥429 | `part_sata_samsung_evo.png` |
-| T4 | `WdSn580_1T` | 硬盘-西数-NVMe-1T | M.2 NVMe（1~3 槽） | 1 TB | 4150 / 3860 MB/s | 4,202 | ¥499 | `part_ssd_wd_blue.png` |
-| T5 | `Samsung990Evo_1T` | 硬盘-三星-NVMe-1T | M.2 NVMe（1~3 槽） | 1 TB | 5000 / 4650 MB/s | 4,755 | ¥599 | `part_ssd_990evo.png` |
-| T6 | `WdSn770_2T` | 硬盘-致态-NVMe-2T | M.2 NVMe（1~3 槽） | 2 TB | 5500 / 5115 MB/s | 5,380 | ¥799 | `part_ssd_wd_black.png` |
-| T7 | `Samsung990EvoPlus_2T` | 硬盘-铠侠-NVMe-2T | M.2 NVMe（1~3 槽） | 2 TB | 6200 / 5766 MB/s | 5,836 | ¥949 | `part_ssd_990evo.png` |
-| T8 | `WdSn850x_2T` | 硬盘-西数-NVMe-2T | M.2 NVMe（1~3 槽） | 2 TB | 7000 / 6510 MB/s | 6,357 | ¥1,149 | `part_ssd_wd_black.png` |
+| T0 | `WdBlueHdd_1T` | 硬盘-西数-HDD-1T | SATA HDD（仅 1 槽） | 1 TB | 215 / 200 MB/s | 610 | ¥399 | `part_hdd_wd_blue.png` |
+| T1 | `SamsungHdd_2T` | 硬盘-三星-HDD-2T | SATA HDD（仅 1 槽） | 2 TB | 250 / 233 MB/s | 943 | ¥499 | `part_hdd_wd_black.png` |
+| T2 | `WdBlueSa510_500G` | 硬盘-西数-SATA-500G | SATA SSD（仅 1 槽） | 500 GB | 520 / 484 MB/s | 1,868 | ¥569 | `part_sata_wd_blue.png` |
+| T3 | `Samsung870Evo_1T` | 硬盘-三星-SATA-1T | SATA SSD（仅 1 槽） | 1 TB | 560 / 521 MB/s | 2,092 | ¥679 | `part_sata_samsung_evo.png` |
+| T4 | `WdSn580_1T` | 硬盘-西数-NVMe-1T | M.2 NVMe（1~3 槽） | 1 TB | 4150 / 3860 MB/s | 4,202 | ¥749 | `part_ssd_wd_blue.png` |
+| T5 | `Samsung990Evo_1T` | 硬盘-三星-NVMe-1T | M.2 NVMe（1~3 槽） | 1 TB | 5000 / 4650 MB/s | 4,755 | ¥849 | `part_ssd_990evo.png` |
+| T6 | `WdSn770_2T` | 硬盘-致态-NVMe-2T | M.2 NVMe（1~3 槽） | 2 TB | 5500 / 5115 MB/s | 5,380 | ¥999 | `part_ssd_wd_black.png` |
+| T7 | `Samsung990EvoPlus_2T` | 硬盘-铠侠-NVMe-2T | M.2 NVMe（1~3 槽） | 2 TB | 6200 / 5766 MB/s | 5,836 | ¥1,099 | `part_ssd_990evo.png` |
+| T8 | `WdSn850x_2T` | 硬盘-西数-NVMe-2T | M.2 NVMe（1~3 槽） | 2 TB | 7000 / 6510 MB/s | 6,357 | ¥1,199 | `part_ssd_wd_black.png` |
 | T9 | `Pro990_2T` | 硬盘-三星-NVMe-2T | M.2 NVMe（1~3 槽） | 2 TB | 7450 / 6929 MB/s | 6,650 | ¥1,299 | `part_ssd_990pro.png` |
 | T10 | `WdSn850x_4T` | 硬盘-西数-NVMe-4T | M.2 NVMe（1~3 槽） | 4 TB | 7200 / 6696 MB/s | 7,087 | ¥1,899 | `part_ssd_wd_black.png` |
 | T11 | `Pro990_4T` | 硬盘-三星-NVMe-4T | M.2 NVMe（最高配） | 4 TB | 7450 / 6929 MB/s | 7,250 | ¥2,199 | `part_ssd_990pro.png` |
@@ -361,7 +361,7 @@
   4. 散热器：`九州-320W-水冷360` (`CoolerLt720`, ¥799)
   5. 显卡：**仅限 1 张** `英伟达-RTX5090-32G` (`Rtx5090`, ¥15,999)
   6. 电源：`海韵-2200W-白金` (`Psu2200Plat`, ¥3,499)
-  7. 内存：全部已装内存条均为 `金士顿-DDR5-32G-7200` (`HynixDdr5_32G_7200`, ¥949/条，支持 1~4 条)
+  7. 内存：全部已装内存条均为 `金士顿-DDR5-32G-7200` (`HynixDdr5_32G_7200`, ¥2,899/条，支持 1~4 条)
   8. 硬盘：全部已装硬盘均为 `三星-NVMe-4T` (`Pro990_4T`, ¥2,199/块，支持 1~3 块)
 - **结算**：全部配件按实际售价 × markup + ¥20 硅脂 + 系统安装费 + 3★ 工时费结算。
 

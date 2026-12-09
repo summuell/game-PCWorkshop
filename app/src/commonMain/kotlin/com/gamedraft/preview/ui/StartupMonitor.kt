@@ -87,17 +87,20 @@ internal class ComputerPower {
         benchmarkCancelled = true
     }
 
-    fun toggleUsb() {
-        usb = !usb
-        if (!usb) {
-            if (requested && source == BootSource.Usb) stop()
-            source = BootSource.Disk
-            if (desktopPage.requiresUsb) {
-                desktopPage = DesktopLocation.Computer
-                benchmarkReport = null
-                benchmarkSample = 0
-            }
+    fun ejectUsb() {
+        if (!usb) return
+        usb = false
+        if (requested && source == BootSource.Usb) stop()
+        source = BootSource.Disk
+        if (desktopPage.requiresUsb) {
+            desktopPage = DesktopLocation.Computer
+            benchmarkReport = null
+            benchmarkSample = 0
         }
+    }
+
+    fun toggleUsb() {
+        if (usb) ejectUsb() else usb = true
     }
 
     fun choose(device: BootSource) {
